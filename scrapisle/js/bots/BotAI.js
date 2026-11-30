@@ -1377,17 +1377,23 @@ export class BotAI {
   // (crouching behind the sill to reload). Bots far from you just take their place.
   t_towerwatch(b, t, dt, mode) {
     const G = this.game, team = G.teams.of(b), r = team && team.raid, T = r && r.tower;
-    if (!T || !T.built || T.failed || !T.stairTop) return 'done';
-    const spot = T.spots[t.slot]; if (!spot) return 'done';
-    const route = [T.outDoor, T.inDoor, T.stairBot, T.stairTop, spot];
+    if (!T || !T.built || T.failed) return 'done';
+    const path = this.nav.towerStairs(T), spot = T.spots[t.slot];
+    if (!path || !spot) return 'done';
+    const route = [T.outDoor, T.inDoor, ...path, spot];
     if (t.i === undefined) t.i = b.y > T.floorY - 0.8 && dist(b.x, b.z, spot.x, spot.z) < 6 ? route.length - 1 : 0;
     if (mode !== 'full' && t.i < route.length) { b.x = spot.x; b.z = spot.z; b.y = spot.y; b.vx = b.vy = b.vz = 0; t.i = route.length; }
     if (t.i < route.length) {
       const wp = route[t.i];
       t.wpT = (t.wpT || 0) + dt;
-      const up = wp === T.stairTop || wp === spot;
-      if (this.nav.walkTo(b, wp.x, wp.z, dt, up ? 0.5 : 0.6) && (!up || b.y > T.floorY - 0.7)) { t.i++; t.wpT = 0; }
-      else if (t.wpT > 4) { b.x = wp.x; b.z = wp.z; b.y = wp.y + 0.05; b.vx = b.vy = b.vz = 0; t.i++; t.wpT = 0; }   // caught on something: step through
+      if (t.i === 0) {   // over to the doorway first, round the tower if need be
+        if (this.nav.moveTo(b, wp.x, wp.z, dt, mode, { arrive: 0.8 })) { t.i++; t.wpT = 0; }
+        else if (b.ai.stuckT > 8) { this.nav.unstick(b, wp); t.i++; t.wpT = 0; }
+        return;
+      }
+      const ok = wp === spot ? this.nav.walkTo(b, wp.x, wp.z, dt, 0.5) && b.y > T.floorY - 0.7 : this.nav.stepTo(b, wp, dt, path.includes(wp));
+      if (ok) { t.i++; t.wpT = 0; }
+      else if (t.wpT > 4) { this.nav.unstick(b, wp); t.i++; t.wpT = 0; }   // caught on something: step through
       return;
     }
     b.vx = b.vz = 0; b.vy -= 9.8 * dt; if (mode === 'full') G.physics.move(b, dt);

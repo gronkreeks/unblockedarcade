@@ -164,6 +164,9 @@ export class BotRaiding {
   towerSite(team, st, home) {
     const G = this.game, z = G.build.zoneOf(st);
     const ang0 = Math.atan2(home.x - z.x, home.z - z.z);
+    // first look for a spot where the doorway isn't up a tall foundation edge (on a slope the
+    // ground can fall away under it); failing that, anywhere it fits (bots jump up into it)
+    let fallback = null;
     for (const extra of [4, 8, 13, 19]) for (const k of [0, -1, 1, -2, 2, -3, 3]) {
       const a = ang0 + k * 0.32, d = z.r + extra;
       const cx = z.x + Math.sin(a) * d, cz = z.z + Math.cos(a) * d;
@@ -172,9 +175,12 @@ export class BotRaiding {
       const ox = cx - (4.5 * c + 1.5 * sn), oz = cz - (-4.5 * sn + 1.5 * c);   // footprint centred on (cx, cz)
       if (G.world.monumentAt(cx, cz, 10)) continue;
       const site = G.bots.builder.fitSite(team, ox, oz, yaw, { cells: [[0, 0], [1, 0], [2, 0]] });
-      if (site) return site;
+      if (!site) continue;
+      const step = Math.max(...[-0.4, -1.0, -1.6].map(lz => site.oy + FOUND_H - G.world.heightAt(site.ox + 4.5 * c + lz * sn, site.oz - 4.5 * sn + lz * c)));
+      if (step < 0.6) return site;
+      if (!fallback || step < fallback.step) fallback = { site, step };
     }
-    return null;
+    return fallback ? fallback.site : null;
   }
   // Plan a raid's FOB: a tower when there's room for one (else open ground). Returns { fob, tower }.
   planFob(team, st, home) {
@@ -213,6 +219,7 @@ export class BotRaiding {
         if (!T.st) T.st = res.st.id;
         this.toStone(res.piece);
         T.next++;
+        if (T.next === 3) this.placeCupboard(b, T, r);   // the three foundations are down
         return true;
       }
       // can't place this one (terrain, someone standing in it): try again shortly, skip after a few goes
@@ -228,28 +235,36 @@ export class BotRaiding {
     p.grade = 2; p.maxHp = pieceMaxHp(p.type, 2); p.hp = p.maxHp;
     G.build._buildPieceVisual(st, p); st.version++;
   }
-  // The stairs have to rise towards the upper floor: try each way round until the top step lands
-  // over the middle cell, and remember where to start and finish the climb.
+  // The spiral stairs open on one side, in at the bottom and out at the top: turn that side to the
+  // middle cell (under and onto the upper floor) and remember the walking line up them.
   placeStairs(b, T, spec) {
-    const G = this.game, mid = (() => { const c = Math.cos(T.site.yaw), sn = Math.sin(T.site.yaw); return { x: T.site.ox + 4.5 * c + 1.5 * sn, z: T.site.oz - 4.5 * sn + 1.5 * c }; })();
+    const G = this.game, st = G.build.structures.get(T.st), S = T.site, c = Math.cos(S.yaw), sn = Math.sin(S.yaw);
+    if (!st) { T.next++; return true; }
+    const mid = { x: S.ox + 4.5 * c + 1.5 * sn, z: S.oz - 4.5 * sn + 1.5 * c };
+    let best = 0, bd = Infinity;
     for (let rot = 0; rot < 4; rot++) {
-      const res = G.build.place(b, { ...spec, rot }, { free: true });
-      if (!res.ok) { T.next++; return true; }
-      const cols = res.piece.cols.slice().sort((a, c) => a.y - c.y), lo = cols[0], hi = cols[cols.length - 1];
-      const dx = hi.x - lo.x, dz = hi.z - lo.z, L = Math.hypot(dx, dz) || 1;
-      const top = { x: hi.x + dx / L * 1.0, z: hi.z + dz / L * 1.0 };
-      if (Math.hypot(top.x - mid.x, top.z - mid.z) < 2.2) {
-        this.toStone(res.piece);
-        T.stairBot = { x: lo.x - dx / L * 1.0, y: T.site.oy + FOUND_H, z: lo.z - dz / L * 1.0 };
-        T.stairTop = { x: top.x, y: T.floorY, z: top.z };
-        T.next++;
-        return true;
-      }
-      const st = G.build.structures.get(res.piece.st);
-      G.build.removePiece(st, res.piece, 'demolish'); G.build.recompute(st);
+      const f = G.build.frame({ ...spec, rot }), w = G.build.toWorld(st, f.lx, f.ly, f.lz), yaw = st.yaw + f.yaw;
+      const d = Math.hypot(w.x - 2.2 * Math.sin(yaw) - mid.x, w.z - 2.2 * Math.cos(yaw) - mid.z);   // a point just out of its open side
+      if (d < bd) { bd = d; best = rot; }
     }
+    const res = G.build.place(b, { ...spec, rot: best }, { free: true });
+    if (res.ok) {
+      this.toStone(res.piece);
+      T.stairPath = G.build.stairPath(res.piece); T.stairTop = T.stairPath[T.stairPath.length - 1];
+    } else if ((T.plan[T.next].fails = (T.plan[T.next].fails || 0) + 1) < 4) return true;   // someone in the way: try again shortly
     T.next++;
     return true;
+  }
+  // The FOB cupboard goes down as soon as the floor's in, so nobody can build the tower in while
+  // it goes up; it's a corner of the end cell away from the stairs.
+  placeCupboard(b, T, r) {
+    const G = this.game, S = T.site, c = Math.cos(S.yaw), sn = Math.sin(S.yaw);
+    if (T.cupboard && G.deploy.byId.get(T.cupboard)) return;
+    for (const [lx, lz, ry] of [[0.5, 2.55, Math.PI / 2], [0.5, 0.45, Math.PI / 2], [1.5, 0.4, 0], [2.4, 2.6, Math.PI]]) {
+      const x = S.ox + lx * c + lz * sn, z = S.oz - lx * sn + lz * c, y = S.oy + FOUND_H;
+      const res = G.deploy.place(b, 'fob_cupboard', x, y, z, S.yaw + ry, { free: !b.inv.count('fob_cupboard') });
+      if (res.ok) { T.cupboard = res.dep.id; r.fob.cupboard = res.dep.id; return; }
+    }
   }
 
   // A rocket raid keeps a spare launcher in the FOB box (a dead shooter's launcher is in his body bag).
@@ -263,6 +278,7 @@ export class BotRaiding {
     if (T.built) return;
     T.built = true;
     if (T.failed || !T.st) { T.failed = true; return; }
+    this.placeCupboard(b, T, r);
     if (!this.fobBox(r)) {
       const type = b.inv.count('large_box') ? 'large_box' : 'wood_box';
       const res = G.deploy.place(b, type, T.boxAt.x, T.boxAt.y, T.boxAt.z, T.site.yaw, { free: !b.inv.count(type) });

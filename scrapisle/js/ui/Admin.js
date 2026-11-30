@@ -175,7 +175,7 @@ export class Admin {
       <div class="row"><button class="btn" data-a="kit">Give me the kit</button><button class="btn" data-a="heal">Heal me</button><button class="btn" data-a="claim">Claim the nearest clan base</button></div>
       <label>Item <select id="adItem">${items.map(id => `<option value="${id}">${esc(ITEMS[id].name)}</option>`).join('')}</select></label>
       <label>How many <input type="text" id="adCount" value="1" inputmode="numeric"></label>
-      <div class="row"><button class="btn" data-a="give">Give</button><button class="btn" data-a="boom">Raid kit (C4, rockets, launcher)</button></div>
+      <div class="row"><button class="btn" data-a="give">Give</button><button class="btn" data-a="boom">Raid kit (C4, rockets, launcher, FOB cupboard)</button></div>
 
       <h4>World</h4>
       <div class="row"><button class="btn small" data-a="time" data-v="0.3">Morning</button><button class="btn small" data-a="time" data-v="0.5">Noon</button><button class="btn small" data-a="time" data-v="0.76">Dusk</button><button class="btn small" data-a="time" data-v="0.95">Night</button></div>
@@ -214,7 +214,7 @@ export class Admin {
         case 'heal': { this.used(); const P = G.player; P.hp = 100; P.bleed = 0; P.rads = 0; P.poison = 0; P.cal = Math.max(P.cal, 400); P.hyd = Math.max(P.hyd, 200); return this.msg('Healed'); }
         case 'claim': this.used(); return this.msg(this.claimBase());
         case 'give': { this.used(); const id = val('adItem'), n = Math.max(1, Math.min(10000, parseInt(val('adCount'), 10) || 1)); const left = G.player.inv.give(id, n); return this.msg(left ? `Gave ${n - left} ${ITEMS[id].name} (no room for ${left})` : `Gave ${n} ${ITEMS[id].name}`); }
-        case 'boom': { this.used(); const P = G.player; P.inv.give('timed_charge', 6); P.inv.give('satchel_charge', 10); P.inv.give('rocket_launcher', 1); P.inv.give('rocket', 12); return this.msg('Gave 6 C4, 10 satchels, a launcher and 12 rockets'); }
+        case 'boom': { this.used(); const P = G.player; P.inv.give('timed_charge', 6); P.inv.give('satchel_charge', 10); P.inv.give('rocket_launcher', 1); P.inv.give('rocket', 12); P.inv.give('hv_rocket', 6); P.inv.give('fob_cupboard', 1); return this.msg('Gave 6 C4, 10 satchels, a launcher, 12 rockets, 6 HV rockets and a FOB cupboard'); }
         case 'time': this.used(); G.env.tod = +b.dataset.v; return this.msg('Time changed');
         case 'weather': this.used(); G.env.weather = b.dataset.v; G.env.weatherT = 600; return this.msg(`Weather: ${b.dataset.v} (it eases in over a minute)`);
         case 'ff': this.used(); return this.fastForward(+b.dataset.v);

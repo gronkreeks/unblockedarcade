@@ -94,6 +94,7 @@ r('candle', 2, { animal_fat: 10, cloth: 2 }, 3, 0);
 r('sleeping_bag', 1, { cloth: 30 }, 6, 0);
 r('bed', 1, { cloth: 60, metal_frag: 100, sewing_kit: 1 }, 15, 1, { unlock: 40 });
 r('claim_cabinet', 1, { wood: 1000 }, 15, 0);
+r('fob_cupboard', 1, { wood: 300, metal_frag: 25 }, 8, 0);
 r('wood_door', 1, { wood: 300 }, 10, 0);
 r('key_lock', 1, { wood: 75 }, 4, 0);
 r('code_lock', 1, { metal_frag: 100 }, 6, 0);

@@ -1,12 +1,19 @@
 // Grid building: structures, pieces, grades, stability, privilege, upkeep, decay, doors and locks.
 import * as THREE from 'three';
-import { CELL, LEVEL_H, FOUND_H, GRADES, PIECES, STRUCT_DMG, DOORS, pieceCost, pieceMaxHp, pieceUpkeep, PRIVILEGE_PAD } from '../data/building.js';
+import { CELL, LEVEL_H, FOUND_H, GRADES, PIECES, STRUCT_DMG, DOORS, pieceCost, pieceMaxHp, pieceUpkeep, PRIVILEGE_PAD, FOB_PAD } from '../data/building.js';
 import { GeoBuilder } from '../world/geo.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { SpatialHash } from '../core/spatial.js';
 import { uid, dist } from '../core/util.js';
 
 const T = 0.1; // half wall thickness
+// Spiral stairs (see pieceBoxes): ten steps of 3/11 m, each [x, z, hx, hz] in the piece frame, and
+// the walking line through them (x, height, z) from the floor in front to the level above.
+const STAIR_RISE = LEVEL_H / 11;
+const STAIR_STEPS = [[0.875, -0.875, 0.525, 0.525], [0.875, -0.175, 0.525, 0.175], [0.875, 0.175, 0.525, 0.175], [0.875, 0.875, 0.525, 0.525],
+  [0.175, 0.875, 0.175, 0.525], [-0.175, 0.875, 0.175, 0.525], [-0.875, 0.875, 0.525, 0.525], [-0.875, 0.175, 0.525, 0.175], [-0.875, -0.175, 0.525, 0.175], [-0.875, -0.875, 0.525, 0.525]];
+const STAIR_LINE = [[0.875, 0, -2.0], [0.875, 1, -0.875], [0.875, 2.5, 0], [0.875, 4, 0.875], [0, 5.5, 0.875], [-0.875, 7, 0.875], [-0.875, 8.5, 0], [-0.875, 10, -0.875], [-0.875, 11, -2.1]]
+  .map(([x, n, z]) => [x, n * STAIR_RISE, z]);
 
 // Boxes for each piece type in the piece frame. Cell pieces: origin = cell center at the floor surface.
 // Edge pieces: origin = edge midpoint at the floor surface, spanning local x.
@@ -24,8 +31,12 @@ function pieceBoxes(type) {
       { x: 0, y: 0.55, z: 0, hx: 1.5, hy: 0.55, hz: T }, { x: 0, y: 2.5, z: 0, hx: 1.5, hy: 0.5, hz: T },
       { x: -1.15, y: 1.55, z: 0, hx: 0.35, hy: 0.45, hz: T }, { x: 1.15, y: 1.55, z: 0, hx: 0.35, hy: 0.45, hz: T }];
     case 'stairs': {
-      const out = [];
-      for (let n = 0; n < 6; n++) { const top = 0.5 * (n + 1); out.push({ x: 0, y: top / 2, z: -1.5 + n * 0.5 + 0.25, hx: 1.4, hy: top / 2, hz: 0.25 }); }
+      // a square spiral round a centre post: in from the open front (-z) side onto the front-right
+      // step, round the right, back and left sides, and off the front-left step onto the floor in
+      // front, a level up. The steps are slabs (not solid down to the floor), so there's headroom
+      // under the high ones and nothing to wall off the way in.
+      const out = [{ x: 0, y: 1.5, z: 0, hx: 0.3, hy: 1.5, hz: 0.3 }];
+      STAIR_STEPS.forEach(([x, z, hx, hz], n) => { const top = (n + 1) * STAIR_RISE; out.push({ x, y: top - 0.1, z, hx, hy: 0.1, hz }); });
       return out;
     }
   }
@@ -158,6 +169,11 @@ export class BuildingSystem {
   get(st, key) { return st.pieces.get(key); }
   cellPiece(st, i, j, k) { return st.pieces.get(`c:${i},${j},${k}`); }
   stairsAt(st, i, j, k) { return st.pieces.get(`s:${i},${j},${k}`); }
+  // The walking line up a stairs piece in world space, bottom (on the floor in front) to top (on the floor above, in front).
+  stairPath(p) {
+    const c = Math.cos(p.wyaw), s = Math.sin(p.wyaw);
+    return STAIR_LINE.map(([x, y, z]) => ({ x: p.wx + x * c + z * s, y: p.wy + y, z: p.wz - x * s + z * c }));
+  }
   edgesOfCell(i, j, k) { return [`x:${i},${j},${k}`, `x:${i + 1},${j},${k}`, `z:${i},${j},${k}`, `z:${i},${j + 1},${k}`]; }
   cellsOfEdge(axis, i, j) { return axis === 'x' ? [[i - 1, j], [i, j]] : [[i, j - 1], [i, j]]; }
 
@@ -169,7 +185,8 @@ export class BuildingSystem {
     cx /= Math.max(1, n); cz /= Math.max(1, n);
     let r = 0;
     for (const p of st.pieces.values()) r = Math.max(r, dist(cx, cz, p.wx, p.wz));
-    st._zone = { x: cx, z: cz, r: r + PRIVILEGE_PAD, core: r + 3 };
+    const tc = this.tcOf(st);
+    st._zone = { x: cx, z: cz, r: r + (tc && tc.def.fob ? FOB_PAD : PRIVILEGE_PAD), core: r + 3 };
     st._zoneV = st.version;
     return st._zone;
   }
@@ -613,7 +630,8 @@ export class BuildingSystem {
     for (const st of [...this.structures.values()]) {
       const tc = this.tcOf(st);
       let paid = false;
-      if (tc) {
+      if (tc && tc.def.fob) paid = true;   // a FOB cupboard holds off decay with no upkeep while it lasts
+      else if (tc) {
         const u = this.upkeepPerHour(st);
         st.upkeepDebt = st.upkeepDebt || {};
         paid = true;
@@ -622,7 +640,8 @@ export class BuildingSystem {
       }
       st.decaying = !paid;
       if (paid) continue;
-      const fast = this.game.world.monumentAt(st.ox, st.oz, 14) ? 8 : 1;   // walls at monuments are for fights
+      // walls at monuments are for fights, and a raid tower whose FOB cupboard ran out comes down in a few hours
+      const fast = st.fob ? 30 : this.game.world.monumentAt(st.ox, st.oz, 14) ? 8 : 1;
       for (const p of [...st.pieces.values()]) {
         p.hp -= p.maxHp * hours * fast / GRADES[p.grade].decayHours;
         if (p.hp <= 0) this.removePiece(st, p, 'decay');
@@ -697,7 +716,7 @@ export class BuildingSystem {
     const out = [];
     for (const st of this.structures.values()) {
       out.push({
-        id: st.id, ox: st.ox, oy: st.oy, oz: st.oz, yaw: st.yaw, team: st.team, tc: st.tc, created: st.created, debt: st.upkeepDebt || null,
+        id: st.id, ox: st.ox, oy: st.oy, oz: st.oz, yaw: st.yaw, team: st.team, tc: st.tc, fob: st.fob || undefined, created: st.created, debt: st.upkeepDebt || null,
         pieces: [...st.pieces.values()].map(p => ({ id: p.id, type: p.type, i: p.i, j: p.j, k: p.k, axis: p.axis, rot: p.rot, grade: p.grade, hp: Math.round(p.hp * 10) / 10, placedAt: p.placedAt,
           door: p.door ? { type: p.door.type, hp: p.door.hp, maxHp: p.door.maxHp, open: p.door.open, lock: p.door.lock, flip: p.door.flip, owner: p.door.owner } : null })),
       });
@@ -707,7 +726,7 @@ export class BuildingSystem {
   load(arr) {
     for (const s of arr || []) {
       const st = this.createStructure({ ox: s.ox, oy: s.oy, oz: s.oz, yaw: s.yaw }, s.team, s.id);
-      st.tc = s.tc; st.created = s.created; st.upkeepDebt = s.debt || {};
+      st.tc = s.tc; st.fob = s.fob; st.created = s.created; st.upkeepDebt = s.debt || {};
       for (const p of s.pieces) {
         const door = p.door;
         const piece = this._addPiece(st, { ...p, door: null });

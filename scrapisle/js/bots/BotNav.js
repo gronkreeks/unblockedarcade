@@ -194,22 +194,51 @@ export class BotNav {
   // stairs from the upper floor, then out through the doorway. Returns true while it's walking out.
   leaveTower(b, tx, tz, dt) {
     const team = this.game.teams.of(b), T = team && team.raid && team.raid.tower;
-    if (!T || !T.built || !T.stairTop) return false;
+    if (!T || !T.built) return false;
+    const path = this.towerStairs(T); if (!path) return false;
     const S = T.site, c = Math.cos(S.yaw), sn = Math.sin(S.yaw);
     const inside = (x, z) => { const dx = x - S.ox, dz = z - S.oz, lx = dx * c - dz * sn, lz = dx * sn + dz * c; return lx > -0.3 && lx < 9.3 && lz > -0.3 && lz < 3.3; };
     if (!inside(b.x, b.z) || inside(tx, tz)) { b.ai.exitRoute = null; return false; }
-    // pick the route once (by where the bot starts) and keep it: halfway down the stairs the bot is
-    // neither upstairs nor downstairs, and switching routes there left it pacing the steps
-    if (!b.ai.exitRoute) { b.ai.exitRoute = b.y > T.site.oy + 2.2 ? [T.stairTop, T.stairBot, T.inDoor, T.outDoor] : [T.inDoor, T.outDoor]; b.ai.exitI = 0; b.ai.exitT = 0; }
+    // a route left over from an earlier walk out (the bot went back up since) is no good
+    if (b.ai.exitRoute && this.game.now - (b.ai.exitSeen || 0) > 0.5) b.ai.exitRoute = null;
+    b.ai.exitSeen = this.game.now;
+    // pick the route once (by where the bot starts) and keep it: from upstairs or partway up, join the
+    // walking line at its nearest point and follow it down, then out through the doorway
+    if (!b.ai.exitRoute) {
+      let route = [T.inDoor, T.outDoor];
+      if (b.y > S.oy + FOUND_H + 0.4) {
+        let k = path.length - 1, bd = Infinity;
+        path.forEach((p, i) => { const d = Math.hypot(p.x - b.x, (p.y - b.y) * 1.5, p.z - b.z); if (d < bd) { bd = d; k = i; } });
+        route = [...path.slice(0, k + 1).reverse(), T.inDoor, T.outDoor];
+      }
+      b.ai.exitRoute = route; b.ai.exitI = 0; b.ai.exitT = 0;
+    }
     const route = b.ai.exitRoute;
     if (b.ai.exitI >= route.length) { b.ai.exitRoute = null; return false; }
     const wp = route[b.ai.exitI];
     b.ai.exitT = (b.ai.exitT || 0) + dt;
-    if (this.walkTo(b, wp.x, wp.z, dt, 0.5) || b.ai.exitT > 4) {
-      if (b.ai.exitT > 4) { b.x = wp.x; b.z = wp.z; b.y = wp.y + 0.05; b.vx = b.vy = b.vz = 0; }   // caught on something: step through
+    if (this.stepTo(b, wp, dt, path.includes(wp)) || b.ai.exitT > 4) {
+      if (b.ai.exitT > 4) this.unstick(b, wp);
       b.ai.exitI = (b.ai.exitI || 0) + 1; b.ai.exitT = 0;
     }
     return true;
+  }
+  // The walking line up the raid tower's spiral stairs (worked out from the stairs piece for towers
+  // from older saves).
+  towerStairs(T) {
+    if (T.stairPath) return T.stairPath;
+    const G = this.game, st = T.st && G.build.structures.get(T.st);
+    const p = st && [...st.pieces.values()].find(q => q.type === 'stairs');
+    return p ? (T.stairPath = G.build.stairPath(p)) : null;
+  }
+  // Walk to a point; on stairs it only counts once the bot is at that step's height too.
+  stepTo(b, wp, dt, stair) {
+    return this.walkTo(b, wp.x, wp.z, dt, stair ? 0.35 : 0.6) && (!stair || Math.abs(b.y - wp.y) < 0.6);
+  }
+  // Caught on something for a few seconds: step through to the waypoint (counted, so tests can see it).
+  unstick(b, wp) {
+    b.x = wp.x; b.z = wp.z; b.y = wp.y + 0.05; b.vx = b.vy = b.vz = 0;
+    this.game.bots.unsticks = (this.game.bots.unsticks || 0) + 1;
   }
   // Straight-line walk with full collisions and no route planning (inside a small building, up
   // stairs): returns true on arrival.
@@ -220,7 +249,9 @@ export class BotNav {
     b.yaw += angleWrap(want - b.yaw) * Math.min(1, dt * 8);
     b.crouch = false;
     b.vx = Math.sin(want) * 2.8; b.vz = Math.cos(want) * 2.8; b.vy -= 9.8 * 1.35 * dt;
+    const px = b.x, pz = b.z;
     this.game.physics.move(b, dt);
+    this._hop(b, px, pz, 2.8, dt);   // a doorway up a foundation edge: jump and pull up onto it
     return false;
   }
   // Walk around other people's bases instead of past their walls (see BotManager.baseZones). Not

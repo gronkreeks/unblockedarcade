@@ -279,6 +279,13 @@ export class UIManager {
           <p class="muted">${d.auth.has(this.P.team) ? 'You are authorised here.' : 'You are not authorised here.'} ${d.auth.size} team${d.auth.size > 1 ? 's' : ''} authorised.</p>
           <div class="row"><button class="btn small" data-act="auth">Authorise</button><button class="btn small" data-act="clearauth">Clear list</button></div>`;
       }
+      if (d.type === 'fob_cupboard') {
+        const left = Math.max(0, (d.expires || 0) - G.now), m = Math.ceil(left / 60);
+        extra = `<p>A temporary claim: nobody else can build on this building or within a few metres of it, and it doesn't decay or need upkeep.</p>
+          <p>${left > 0 ? `Falls apart in about ${m} minute${m === 1 ? '' : 's'}. After that the building comes down within a few in-game hours.` : 'Falling apart.'}</p>
+          <p class="muted">${d.auth.has(this.P.team) ? 'You are authorised here.' : 'You are not authorised here.'}</p>
+          <div class="row"><button class="btn small" data-act="auth">Authorise</button><button class="btn small" data-act="clearauth">Clear list</button></div>`;
+      }
       if (d.type === 'research_table') {
         const s = d.cont.slots[0];
         const ok = s && G.crafting.canResearch(this.P, s);

@@ -109,7 +109,7 @@ const SHORT = {
   hazmat_suit: 'Hazmat', cooked_meat: 'Cooked', berries: 'Berries', canned_beans: 'Beans', canned_tuna: 'Tuna', chocolate: 'Choc Bar',
   granola: 'Granola', water_bottle: 'Water', med_syringe: 'Syringe', large_medkit: 'Medkit', anti_rad: 'Anti-Rad', wood_box: 'Box',
   large_box: 'Large Box', workbench1: 'Bench 1', workbench2: 'Bench 2', workbench3: 'Bench 3', research_table: 'Research',
-  sleeping_bag: 'Sleep Bag', barricade: 'Barricade', claim_cabinet: 'Claim Cab', wood_door: 'Wood Door', metal_door: 'Metal Door', armored_door: 'Armor Door',
+  sleeping_bag: 'Sleep Bag', barricade: 'Barricade', claim_cabinet: 'Claim Cab', fob_cupboard: 'FOB Cup', wood_door: 'Wood Door', metal_door: 'Metal Door', armored_door: 'Armor Door',
 };
 // Anything not listed: the name if it's short, otherwise abbreviated.
 export function shortName(id) {

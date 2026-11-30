@@ -64,11 +64,16 @@ export const DEPLOYABLES = {
   candle: { name: 'Candle', hp: 20, size: [0.06, 0.1, 0.06], slots: 0, solid: false, color: 0xefe4c4, dmg: { melee: 1, bullet: 1, explosive: 1 } },
   sleeping_bag: { name: 'Sleeping Bag', hp: 50, size: [0.45, 0.06, 1], slots: 0, solid: false, spawn: true, color: 0x5a7a3a, dmg: { melee: 1, bullet: 0.5, explosive: 1 } },
   bed: { name: 'Bed', hp: 200, size: [0.55, 0.25, 1.1], slots: 0, spawn: true, color: 0x3a5a7a, dmg: { melee: 0.5, bullet: 0.2, explosive: 1 } },
-  claim_cabinet: { name: 'Claim Cabinet', hp: 500, size: [0.45, 0.9, 0.3], slots: 24, color: 0x7a5130, dmg: { melee: 0.2, bullet: 0.05, explosive: 1 } },
+  claim_cabinet: { name: 'Claim Cabinet', hp: 500, size: [0.45, 0.9, 0.3], slots: 24, color: 0x7a5130, claim: true, dmg: { melee: 0.2, bullet: 0.05, explosive: 1 } },
+  // a temporary claim for raid towers and forward bases: blocks other people's building around it
+  // and holds off decay without upkeep, but only for FOB_LASTS seconds; then it falls apart
+  fob_cupboard: { name: 'FOB Cupboard', hp: 250, size: [0.35, 0.6, 0.25], slots: 6, color: 0x6b5a3a, claim: true, fob: true, dmg: { melee: 0.4, bullet: 0.1, explosive: 1.2 } },
   // wide wooden cover you can throw down mid-fight (2.5 m wide, 1.8 m tall: it hides your head)
   barricade: { name: 'Wooden Barricade', hp: 300, size: [1.25, 0.9, 0.2], slots: 0, color: 0x9a6b3f, quick: true, dmg: { melee: 0.6, bullet: 0.35, explosive: 1.5 } },
   recycler: { name: 'Recycler', hp: 99999, size: [0.9, 0.9, 0.7], slots: 12, color: 0x3d6b4a, dmg: { melee: 0, bullet: 0, explosive: 0 } },
 };
 
 export const PRIVILEGE_PAD = 18; // privilege reaches this far past the outermost pieces
+export const FOB_PAD = 6;         // a FOB cupboard's privilege is smaller: the building and a few metres round it
+export const FOB_LASTS = 45 * 60; // seconds a FOB cupboard holds before it falls apart
 export const SPAWN_COOLDOWN = { sleeping_bag: 120, bed: 60 };

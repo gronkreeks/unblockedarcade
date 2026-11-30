@@ -1,7 +1,7 @@
 // Deployables: boxes, furnaces, campfires, workbenches, research table, sleeping bags, beds,
 // claim cabinets and monument recyclers. Furnace/campfire/recycler processing lives here too.
 import * as THREE from 'three';
-import { DEPLOYABLES, SPAWN_COOLDOWN, FOUND_H, LEVEL_H } from '../data/building.js';
+import { DEPLOYABLES, SPAWN_COOLDOWN, FOUND_H, LEVEL_H, FOB_LASTS } from '../data/building.js';
 import { ITEMS } from '../data/items.js';
 import { RECIPE } from '../data/recipes.js';
 import { Container } from './InventorySystem.js';
@@ -87,6 +87,13 @@ function depBuild(type, g) {
       g.setMat('wood'); g.box(xf, 0, 0.18, 0, hx, 0.08, hz, W); for (const z of [-hz + 0.05, hz - 0.05]) g.box(xf, 0, 0.3, z, hx, 0.3, 0.04, W);
       g.setMat('cloth'); g.box(xf, 0, 0.36, 0.05, hx - 0.06, 0.1, hz - 0.12, 0xd8d0c0); g.box(xf, 0, 0.47, -hz + 0.3, hx - 0.12, 0.06, 0.16, 0xffffff); g.box(xf, 0, 0.47, 0.25, hx - 0.04, 0.03, hz * 0.6, 0x3a5a7a);
       break;
+    case 'fob_cupboard':
+      g.setMat('wood'); g.box(xf, 0, hy, 0, hx, hy, hz, W);
+      for (let i = 0; i < 2; i++) g.box(xf, 0, 0.32 + i * 0.5, hz + 0.012, hx - 0.05, 0.2, 0.012, 0xb8a890);
+      g.setMat('metal'); g.box(xf, 0, hy * 2 + 0.03, 0, hx + 0.03, 0.03, hz + 0.03, 0x8a8a8a);
+      for (const sx of [-1, 1]) g.box(xf, sx * (hx + 0.012), hy, 0, 0.012, hy, 0.04, 0x8a8a8a);   // metal straps
+      for (let i = 0; i < 2; i++) g.box(xf, 0, 0.32 + i * 0.5, hz + 0.035, 0.06, 0.02, 0.015, 0x999999);
+      break;
     case 'claim_cabinet':
       g.setMat('wood'); g.box(xf, 0, hy, 0, hx, hy, hz, W); g.box(xf, 0, hy * 2 + 0.04, 0, hx + 0.04, 0.04, hz + 0.04, 0xa89880);
       for (let i = 0; i < 4; i++) g.box(xf, 0, 0.3 + i * 0.42, hz + 0.012, hx - 0.06, 0.17, 0.012, 0xb8a890);
@@ -149,10 +156,10 @@ export class Deployables {
     const b = this.game.build.blockedFor(team, x, z);
     if (b) return 'Building blocked';
     const sup = this.supportAt(x, y, z);
-    if (type === 'claim_cabinet') {
+    if (D.claim) {
       if (!sup) return 'Place on a foundation or floor';
       const st = this.game.build.structures.get(sup.st);
-      if (st.tc) return 'This building already has a Claim Cabinet';
+      if (st.tc) return `This building already has a ${this.game.deploy.byId.get(st.tc)?.def.name || 'Claim Cabinet'}`;
     }
     if (!sup && Math.abs(W.heightAt(x, z) - y) > (D.quick ? 0.7 : 0.4)) return 'Needs flat ground or a floor';
     if (!sup && W.slopeAt(x, z) > (D.quick ? 0.75 : 0.35)) return 'Too steep';
@@ -188,7 +195,7 @@ export class Deployables {
   // check() for a spot as if `self` (an item being moved or swapped) weren't there
   checkWithout(self, team, type, x, y, z, yaw) {
     this.hash.remove(self);
-    const st = self.type === 'claim_cabinet' && self.st ? this.game.build.structures.get(self.st) : null;
+    const st = self.def.claim && self.st ? this.game.build.structures.get(self.st) : null;
     const tc = st && st.tc; if (st && tc === self.id) st.tc = null;
     const err = this.check(team, type, x, y, z, yaw);
     if (st) st.tc = tc;
@@ -236,7 +243,8 @@ export class Deployables {
     // items set down on the ground right next to a building still belong to it
     const stNear = sup || type === 'barricade' ? null : this.game.build.structureNear(x, z, 4);
     const d = this.create({ type, x, y, z, yaw, team: surv.team, owner: surv.id, st: sup ? sup.st : stNear ? stNear.id : null, piece: sup ? sup.id : null });
-    if (type === 'claim_cabinet' && sup) { const st = this.game.build.structures.get(sup.st); st.tc = d.id; st.version++; }
+    if (DEPLOYABLES[type].claim && sup) { const st = this.game.build.structures.get(sup.st); st.tc = d.id; st.version++; st.fob = !!DEPLOYABLES[type].fob; }
+    if (DEPLOYABLES[type].fob) d.expires = this.game.now + FOB_LASTS;
     this.game.events.emit('deployed', { surv, dep: d });
     return { ok: true, dep: d };
   }
@@ -276,7 +284,7 @@ export class Deployables {
     this.group.remove(d.mesh);
     this.game.physics.remove(d.col);
     if (dropContents && d.cont && !d.cont.isEmpty()) this.game.loot.spawnBag(d.x, d.y + 0.3, d.z, d.cont.slots.filter(Boolean), d.def.name);
-    if (d.type === 'claim_cabinet' && d.st) { const st = this.game.build.structures.get(d.st); if (st && st.tc === d.id) { st.tc = null; st.version++; } }
+    if (d.def.claim && d.st) { const st = this.game.build.structures.get(d.st); if (st && st.tc === d.id) { st.tc = null; st.version++; } }
     this.game.events.emit('deployRemoved', { dep: d });
   }
   // Pick an item back up with the hammer. Contents move to the inventory; refuses if they don't fit.
@@ -326,8 +334,8 @@ export class Deployables {
     d.lock = lockType === 'code_lock' ? { type: 'code', code: code || String(Math.floor(1000 + Math.random() * 9000)), auth: [surv.team] } : { type: 'key', auth: [surv.team] };
     return { ok: true, code: d.lock.code };
   }
-  authorize(team, d) { if (d.type !== 'claim_cabinet') return false; if (d.lock && !d.lock.auth.includes(team)) return false; d.auth.add(team); return true; }
-  clearAuth(team, d) { if (d.type !== 'claim_cabinet' || !d.auth.has(team)) return false; d.auth = new Set([team]); return true; }
+  authorize(team, d) { if (!d.def.claim) return false; if (d.lock && !d.lock.auth.includes(team)) return false; d.auth.add(team); return true; }
+  clearAuth(team, d) { if (!d.def.claim || !d.auth.has(team)) return false; d.auth = new Set([team]); return true; }
 
   benchTierNear(x, y, z, r) {
     let t = 0;
@@ -343,6 +351,8 @@ export class Deployables {
     for (const d of [...this.list]) {
       // barricades left out in the open rot away in about 30 minutes (inside a base they stay)
       if (d.type === 'barricade' && !d.st) { d.hp -= d.maxHp / 1800 * dt; if (d.hp <= 0) { this.remove(d, false); continue; } }
+      // a FOB cupboard's claim runs out: it falls apart and the building starts to decay
+      if (d.expires && this.game.now > d.expires) { this.remove(d, true); if (d.team === this.game.player?.team) this.game.ui?.toast?.('Your FOB cupboard fell apart'); continue; }
       if (d.type === 'furnace') this._furnace(d, dt);
       else if (d.type === 'campfire') this._campfire(d, dt);
       else if (d.type === 'recycler') this._recycler(d, dt);
@@ -430,7 +440,7 @@ export class Deployables {
   }
 
   serialize() {
-    return this.list.filter(d => d.type !== 'recycler').map(d => ({ id: d.id, type: d.type, x: d.x, y: d.y, z: d.z, yaw: d.yaw, hp: d.hp, team: d.team, owner: d.owner, st: d.st, piece: d.piece, on: d.on, lastUsed: d.lastUsed, lock: d.lock, auth: [...d.auth], slots: d.cont ? d.cont.serialize() : null }))
+    return this.list.filter(d => d.type !== 'recycler').map(d => ({ id: d.id, type: d.type, x: d.x, y: d.y, z: d.z, yaw: d.yaw, hp: d.hp, team: d.team, owner: d.owner, st: d.st, piece: d.piece, on: d.on, lastUsed: d.lastUsed, expires: d.expires, lock: d.lock, auth: [...d.auth], slots: d.cont ? d.cont.serialize() : null }))
       .concat(this.list.filter(d => d.type === 'recycler').map(d => ({ recycler: true, id: d.id, on: d.on, slots: d.cont.serialize() })));
   }
   load(arr) {
