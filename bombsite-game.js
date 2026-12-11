@@ -83,11 +83,12 @@
 
   // Bot skill. Ranked blends easy / normal / hard for each rank (ranked.js blendLevels); Champion goes past hard.
   // react: seconds to start shooting · aim: starting aim error (degrees) · turn: rad/s · track: how fast the error shrinks ·
-  // spray: recoil control · hs: how often they go for the head · util: grenade use · stop: stops to shoot
+  // spray: recoil control · hs: how often they go for the head · util: grenade use · stop: stops to shoot ·
+  // wander: how far their crosshair drifts around the target once settled (degrees, grows with distance)
   const BOT_LV = {
-    easy: { react: 0.78, aim: 3.6, turn: 3.2, track: 0.42, spray: 0.2, hs: 0.08, burst: 4, util: 0.25, strafe: 0.1, fov: 95, hear: 0.6, stop: 0.15, crouch: 0.1 },
-    normal: { react: 0.44, aim: 1.9, turn: 6, track: 0.68, spray: 0.5, hs: 0.28, burst: 6, util: 0.6, strafe: 0.4, fov: 115, hear: 0.85, stop: 0.55, crouch: 0.25 },
-    hard: { react: 0.28, aim: 1.0, turn: 9.5, track: 0.86, spray: 0.76, hs: 0.52, burst: 9, util: 0.9, strafe: 0.65, fov: 130, hear: 1, stop: 0.85, crouch: 0.35 },
+    easy: { react: 0.78, aim: 3.6, wander: 1.1, turn: 3.2, track: 0.42, spray: 0.2, hs: 0.08, burst: 4, util: 0.25, strafe: 0.1, fov: 95, hear: 0.6, stop: 0.15, crouch: 0.1 },
+    normal: { react: 0.44, aim: 1.9, wander: 0.6, turn: 6, track: 0.68, spray: 0.5, hs: 0.28, burst: 6, util: 0.6, strafe: 0.4, fov: 115, hear: 0.85, stop: 0.55, crouch: 0.25 },
+    hard: { react: 0.28, aim: 1.0, wander: 0.33, turn: 9.5, track: 0.86, spray: 0.76, hs: 0.52, burst: 9, util: 0.9, strafe: 0.65, fov: 130, hear: 1, stop: 0.85, crouch: 0.35 },
   };
   const profAt = at => Ranked.blendLevels(BOT_LV.easy, BOT_LV.normal, BOT_LV.hard, [at])[0];
   const RANK_AT = [0, 0.55, 1.1, 1.6, 2, 2.45];
@@ -253,10 +254,10 @@
       const n = Math.min(w.def.mag - w.ammo, w.reserve); w.ammo += n; w.reserve -= n; e.reloadUntil = 0;
     }
   }
-  // Accuracy tuning: standing still is pinpoint (almost no spread), while running and jumping keep the table's full
-  // penalties. Spraying still opens up a little. Unscoped snipers keep their spread (no free noscopes); shotgun
-  // pellets keep most of their cone. Same for players and bots.
-  const SPREAD_K = { base: 0.03, move: 1, air: 1, spray: 0.25, pellets: 0.6 };
+  // Accuracy tuning: standing still has no spread at all (only recoil moves your aim), while running and jumping keep
+  // the table's full penalties and spraying on the move opens up a little. Unscoped snipers keep their spread
+  // (no free noscopes); shotgun pellets keep most of their cone. Same for players and bots.
+  const SPREAD_K = { base: 0, move: 1, air: 1, spray: 0.25, pellets: 0.6 };
   function spreadOf(e, w) {
     const d = w.def, K = SPREAD_K;
     let s;
@@ -265,7 +266,7 @@
     const sp = hSpeed(e) / 6.35;
     s += d.move * Math.max(0, sp - 0.2) / 0.8 * K.move;
     if (!e.onGround) s += (d.jumpAcc && Math.abs(e.vel.y) < 1.5 ? 0.15 : (d.cat === 'sniper' ? 9 : 4 + d.move * 0.6)) * K.air;
-    s += (d.fi || 0) * Math.min(e.recoilIdx, 6) * K.spray;
+    if (sp > 0.2 || !e.onGround) s += (d.fi || 0) * Math.min(e.recoilIdx, 6) * K.spray;
     if (e.crouch > 0.8 && e.onGround) s *= 0.78;
     return s;
   }
@@ -310,6 +311,7 @@
     if (e.isPlayer && camMode === 'fp') return { x: ey.x + f.x * 0.6 + rx * 0.14, y: ey.y + f.y * 0.6 - 0.14, z: ey.z + f.z * 0.6 + rz * 0.14 };
     return { x: ey.x + f.x * 0.75 + rx * 0.12, y: ey.y + f.y * 0.75 - 0.28, z: ey.z + f.z * 0.75 + rz * 0.12 };
   }
+  const aimStats = { shots: 0, hits: 0, head: 0 };   // bot bullets fired and landed (for the test hook)
   function shoot(e, alt) {
     if (!e.alive || T < e.switchUntil || T < e.nextFire) return false;
     const w = cur(e);
@@ -323,6 +325,7 @@
     }
     if (d.shell && e.reloadUntil) e.reloadUntil = 0;
     w.ammo--;
+    if (e.b && !d.pellets) aimStats.shots++;
     e.nextFire = T + 60 / d.rpm;
     const sp = spreadOf(e, w) * DEG, [ry, rp] = recoil(d, e.recoilIdx);
     const comp = e.b ? 1 - e.b.prof.spray : 1;
@@ -416,6 +419,7 @@
   function damage(v, raw, g, a, def, o) {
     o = o || {};
     if (!v.alive || NET.client) return;
+    if (a && a.b && def && def.mag && !def.pellets && !o.nade) { aimStats.hits++; if (g === 'head') aimStats.head++; }
     let dmg = raw * (HG[g] || 1);
     const armored = v.armor > 0 && !o.noArmor && (g === 'head' ? v.helmet : g !== 'legs');
     if (armored) {
@@ -463,7 +467,8 @@
   function alert(v, src, hurt) {
     const b = v.b;
     b.heard = { x: src.pos.x, y: src.pos.y + 1.5, z: src.pos.z, t: T, kind: 'shot' };
-    if (hurt) { b.hurtBy = src; b.hurtT = T; }
+    // Taking a hit knocks the bot's aim off for a moment, like a flinch
+    if (hurt) { b.hurtBy = src; b.hurtT = T; b.flinchAt = T; b.flinchY = rand(-0.05, 0.05); b.flinchP = rand(-0.015, 0.06); }
   }
 
   // ══════════════ Sound events the bots can hear ══════════════
@@ -990,7 +995,7 @@
       b.reactAt = T + rt;
       const err = P.aim * DEG * (1 + d / 45);
       b.errY = randn() * err; b.errP = randn() * err * 0.6 + err * 0.3;
-      if (best !== b.target) b.burst = 0;
+      if (best !== b.target) { b.burst = 0; b.engagedAt = T; }
       if (!intel[e.team].has(best.id) || T - intel[e.team].get(best.id).t > 6) callout(e, best);
     }
     b.target = best; b.visible = true;
@@ -1371,11 +1376,22 @@
     const yaw = yawTo(dx, dz), pitch = Math.atan2(ty - ey.y, d);
     const k = Math.exp(-dt * P.track * 3.2);
     b.errY *= k; b.errP *= k;
-    if (T >= b.reactAt - P.react * 0.45) turnToward(e, yaw + b.errY, pitch + b.errP, P.turn * (T < b.reactAt ? 0.5 : 1), dt);
+    // Human misses (as in Clan Wars): the gun is perfectly accurate standing still, so misses come from where the bot
+    // points. Its crosshair wanders smoothly around the target (a slow drift, so shots come in streaks of hits and
+    // misses rather than a random spray), it is shakier in the first seconds of a fight, while moving, flashed or far
+    // away, and a hit makes it flinch. It fixes the first flick before shooting (a person sees that), but fires
+    // when it thinks it is on target: it doesn't notice its own small drift or the flinch.
+    const wk = 1 / 0.55, sq = Math.sqrt(2 * wk * dt);
+    b.wY = (b.wY || 0) * (1 - wk * dt) + randn() * sq; b.wP = (b.wP || 0) * (1 - wk * dt) + randn() * sq;
+    const settle = 1 + 1.6 * Math.exp(-(T - (b.engagedAt || 0)) / 1.4);
+    const wob = Math.max(0.15, P.wander) * DEG * settle * (1 + d / 150) * (hSpeed(e) > 1.5 ? 1.35 : 1) * (T < e.flashUntil ? 3 : 1);
+    const fl = b.flinchAt ? Math.exp(-(T - b.flinchAt) / 0.25) : 0;
+    const wantY = yaw + b.errY + b.wY * wob + fl * (b.flinchY || 0), wantP = pitch + b.errP + b.wP * wob * 0.6 + fl * (b.flinchP || 0);
+    if (T >= b.reactAt - P.react * 0.45) turnToward(e, wantY, wantP, P.turn * (T < b.reactAt ? 0.5 : 1), dt);
     if (T < b.reactAt || !w || w.nade || w.def.id === 'bomb') return false;
     if (smokes.length && smokeBlocks(ey.x, ey.y, ey.z, tgt.pos.x, ty, tgt.pos.z)) { b.visible = false; return false; }
     if (w.def.mag && w.ammo === 0) return false;
-    const err = Math.hypot(angDiff(yaw, e.yaw), pitch - e.pitch);
+    const err = Math.hypot(angDiff(wantY - b.errY, e.yaw), wantP - b.errP - e.pitch);
     const tol = Math.max(0.01, Math.atan2(0.32, d));
     if (w.def.melee) { if (d < 1.9 && err < 0.4) shoot(e, d < 1.5); return true; }
     if (w.def.zeus) { if (d < 3.2 && err < tol * 2) shoot(e, false); return d < 3.2; }
@@ -1391,7 +1407,11 @@
     if (err > tol * 2.6 && !(d < 6 && err < 0.15)) return false;
     const auto = w.def.auto;
     const maxBurst = d > 32 ? (auto ? 2 : 1) : d > 16 ? (auto ? 4 : 2) : P.burst;
-    if (!auto && T < b.tap) return true;
+    // Fire discipline, like a person: past close range they let the gun settle before the next tap or burst
+    // (better bots wait for it more; worse ones keep spamming)
+    const settled = (d > 20 ? 0.5 : d > 10 ? 1.5 : 4) + (1 - P.spray) * (d > 20 ? 2 : 3);
+    if (!auto && (T < b.tap || e.recoilIdx > settled)) return true;
+    if (auto && b.burst === 0 && e.recoilIdx > settled) return true;
     if (shoot(e, false)) {
       b.burst++;
       if (!auto) b.tap = T + rand(0.12, 0.3) * (1.2 - P.spray * 0.5);
@@ -1545,7 +1565,7 @@
     for (let i = 0; i < 4; i++) ents.push(makeEnt(names.pop(), side, false, mateP));
     for (let i = 0; i < 5; i++) ents.push(makeEnt(names.pop(), other(side), false, foeP));
     for (const t of ['T', 'CT']) { const bots = ents.filter(e => e.b && e.team === t); if (bots.length) pick(bots).b.awper = true; }
-    G = { ranked: !!opts.ranked, at: opts.at, label: opts.label, round: 1, score: { T: 0, CT: 0 }, ls: { T: 0, CT: 0 }, ot: false, startT: T, over: false, history: [] };
+    G = { ranked: !!opts.ranked, at: opts.at, label: opts.label, lvl: opts.lvl || 0, lvlName: opts.lvlName || '', round: 1, score: { T: 0, CT: 0 }, ls: { T: 0, CT: 0 }, ot: false, startT: T, over: false, history: [] };
     showGameUI();
     if (opts.ranked) RK.begin();
     startRound();
@@ -1673,7 +1693,7 @@
     let got = null;
     if (CASES) {
       const s = player.stats, top = ents.every(x => x === player || x.stats.k <= s.k);
-      got = CASES.reward({ finished: true, won, kills: Math.max(0, s.k), deaths: s.d, mvps: s.mvp, top });
+      got = CASES.reward({ finished: true, won, kills: Math.max(0, s.k), deaths: s.d, mvps: s.mvp, top, ranked: G.ranked, level: G.lvl || 0, levelName: G.lvlName || '' });
     }
     showEnd(won, mine, theirs, rk, G.ranked ? '' : G.online ? 'Online match' : `Practice against ${G.label} bots.`, got);
   }
@@ -1681,7 +1701,7 @@
     const ec = $('endCases');
     if (got && got.n > 0) {
       ec.innerHTML = `<b>+${got.n} Dunehold Case${got.n === 1 ? '' : 's'}</b><ul>${got.why.map(w => `<li>${esc(w[0])} · +${w[1]}</li>`).join('')}</ul>` +
-        (got.why.reduce((a, w) => a + w[1], 0) > got.n ? '<ul><li>5 cases at most per match</li></ul>' : '');
+        (got.capped ? `<ul><li>${got.cap} cases at most per match</li></ul>` : '');
       ec.hidden = false; $('endOpen').hidden = false;
     } else { ec.hidden = true; $('endOpen').hidden = true; }
     $('endTitle').textContent = won ? 'Victory' : mine === theirs ? 'Draw' : 'Defeat';
@@ -2374,7 +2394,7 @@
       const bots = ents.filter(e => e.b && e.team === t);
       if (bots.length) pick(bots).b.awper = true;
     }
-    G = { ranked: false, online: true, at, label: `${DIFF_LABEL[diff]} bots`, round: 1, score: { T: 0, CT: 0 }, ls: { T: 0, CT: 0 }, ot: false, startT: T, over: false, history: [] };
+    G = { ranked: false, online: true, at, label: `${DIFF_LABEL[diff]} bots`, lvl: Object.keys(PRACTICE_AT).indexOf(diff), lvlName: `${DIFF_LABEL[diff]} bots`, round: 1, score: { T: 0, CT: 0 }, ls: { T: 0, CT: 0 }, ot: false, startT: T, over: false, history: [] };
     Object.assign(NET, { on: true, host: true, client: false, ev: [], acts: [], ids: { n: 0, s: 0, f: 0, d: 0 }, lastFull: -9, lastSend: -9, lastG: '', sendAcc: 0 });
     showGameUI();
     startRound();
@@ -3041,11 +3061,11 @@
   $('muteBtn').onclick = toggleSound; $('pauseMute').onclick = toggleSound;
   $('rkPlayBtn').onclick = () => {
     const at = RANK_AT[RK.botTier];
-    startMatch({ ranked: true, at, teamAt: Math.max(1, at - 0.6), side: 'random', label: RK.matchLabel });
+    startMatch({ ranked: true, at, teamAt: Math.max(1, at - 0.6), side: 'random', label: RK.matchLabel, lvl: RK.botTier, lvlName: Ranked.TIERS[RK.botTier].name + ' bots' });
   };
   $('playBtn').onclick = () => {
     const at = PRACTICE_AT[settings.diff];
-    startMatch({ ranked: false, at, teamAt: Math.max(1, at - 0.6), side: settings.side, label: { easy: 'Easy', normal: 'Normal', hard: 'Hard', expert: 'Expert' }[settings.diff] });
+    startMatch({ ranked: false, at, teamAt: Math.max(1, at - 0.6), side: settings.side, label: DIFF_LABEL[settings.diff], lvl: Object.keys(PRACTICE_AT).indexOf(settings.diff), lvlName: DIFF_LABEL[settings.diff] + ' bots' });
   };
   $('pauseResume').onclick = () => lockPointer();
   $('pauseLeave').onclick = () => {
@@ -3166,7 +3186,7 @@
       get T() { return T; }, get G() { return G; }, get R() { return R; }, get ents() { return ents; }, get player() { return player; }, bomb, smokes, fires, nades, drops,
       startMatch, setSpeed(s) { speedMul = s; }, step, tryBuy, throwNade, selectSlot, shoot, endRound, perceive, solveThrow, simulateNade, W,
       unpause() { paused = false; $('pauseBox').hidden = true; },
-      giveCases(n) { if (CASES) CASES.give(n); }, endMatch,
+      giveCases(n) { if (CASES) CASES.give(n); }, endMatch, spreadOf, aimStats,
       // Run the game without rendering (dt steps), then draw one frame; returns ms per step and for the frame
       advance(sec, dt) {
         dt = dt || 1 / 60; const t0 = performance.now(); let n = 0;

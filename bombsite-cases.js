@@ -83,18 +83,23 @@
   }
 
   // ── Cases from a match ──
-  // stats: { finished, won, kills, deaths, mvps, top } → { n, why: [[label, count]] }
+  // stats: { finished, won, kills, deaths, mvps, top, ranked, level, levelName } → { n, why: [[label, count]], cap, capped }
+  // level: practice difficulty (Easy 0 … Expert 3) or the ranked bots' tier (Bronze 0 … Champion 5): +1 case per step up.
+  // Ranked pays 50% more on top, and the per-match cap grows with the level.
   function reward(m) {
-    if (!m.finished) return { n: 0, why: [] };
-    const why = [['Finished the match', 1]];
+    if (!m.finished) return { n: 0, why: [], cap: 0, capped: false };
+    const why = [['Finished the match', 1]], lv = Math.max(0, m.level | 0);
     if (m.won) why.push(['Won', 1]);
     const k = Math.floor(m.kills / 8); if (k) why.push([`${m.kills} kills`, k]);
     if (m.top && m.kills > 0) why.push(['Top fragger', 1]);
     if (m.mvps >= 3) why.push([`${m.mvps} MVPs`, 1]);
+    if (lv) why.push([m.levelName || 'Harder bots', lv]);
     let n = 0; for (const w of why) n += w[1];
-    n = Math.min(5, n);
+    let cap = 5 + lv;
+    if (m.ranked) { const extra = Math.ceil(n * 0.5); why.push(['Ranked +50%', extra]); n += extra; cap = Math.ceil(cap * 1.5); }
+    const capped = n > cap; n = Math.min(cap, n);
     inv.cases += n; save(); renderInv();
-    return { n, why };
+    return { n, why, cap, capped };
   }
 
   // ── Pictures of the skins ──

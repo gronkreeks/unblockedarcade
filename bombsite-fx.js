@@ -161,13 +161,13 @@
     // cut: [x0, x1, y0, y1] boxes in model units whose triangles are dropped · handle: add the FAMAS carry handle
     // Lengths are the real guns' (Glock 18, H&K USP, Desert Eagle, MP9, AK-47, M4A1, Galil ARM, FAMAS F1, SSG 08, AWM); models were matched to photos side on
     const REAL = {
-      glock: { len: 0.2, grip: [-0.03, -0.13], fore: null, angle: 12 },
-      usp: { len: 0.2, grip: [-0.02, 0.0], fore: null, angle: 12, tint: { 0x51443b: 0x232426 } },
-      deagle: { len: 0.27, grip: [-0.03, -0.12], fore: null, angle: 14, tint: { 0x414241: 0xa9aeb5, 0x555659: 0x8a8f96 } },
+      glock: { len: 0.2, grip: [-0.03, -0.13], fore: null, angle: 12, tint: { 0x414241: 0x6e5c44, 0x555659: 0x232426 } },
+      usp: { len: 0.2, grip: [-0.02, 0.0], fore: null, angle: 12, tint: { 0x51443b: 0x232426 }, silencer: [0.15, 0.0165] },
+      deagle: { len: 0.27, grip: [-0.03, -0.12], fore: null, angle: 14, tint: { 0x414241: 0x6f747b, 0x555659: 0x5e636a, 0x28292a: 0x1e1f21 } },
       smg: { len: 0.52, grip: [0.0, 0.0], fore: [1.5, 0.27], angle: 16, vgrip: true },
-      shotgun: { len: 1.0, grip: [0.15, -0.25], fore: [1.86, 0.1], angle: 40 },
-      galil: { len: 0.975, grip: [-0.15, -0.28], fore: [2.05, 0.55], angle: 18 },
-      famas: { len: 0.757, grip: [0.0, -0.1], fore: [1.85, 0.5], angle: 12, cut: [[1.7, 2.35, -1, 0.33]], handle: true },
+      shotgun: { len: 1.0, tint: { 0x5c4c42: 0x222325 }, grip: [0.15, -0.25], fore: [1.86, 0.1], angle: 40 },
+      galil: { len: 0.975, grip: [-0.15, -0.28], fore: [2.05, 0.55], angle: 18, tint: { 0x5c4c42: 0x222325, 0x51443b: 0x222325 } },
+      famas: { len: 0.757, grip: [0.0, -0.1], fore: [1.85, 0.5], angle: 12, cut: [[1.72, 2.32, -1, 0.45]], handle: true },
       ak: { len: 0.88, grip: [-0.15, -0.28], fore: [2.05, 0.55], angle: 18 },
       m4: { len: 0.84, grip: [-0.15, -0.28], fore: [1.92, 0.65], angle: 18 },
       scout: { len: 1.05, grip: [-0.2, -0.15], fore: [1.78, 0.05], angle: 40 },
@@ -286,16 +286,28 @@
     let famasH = null;
     function famasHandle() {
       if (famasH) return famasH;
-      const o = new THREE.Shape(); o.moveTo(-0.175, 0.166); o.lineTo(-0.152, 0.232); o.lineTo(0.262, 0.232); o.lineTo(0.29, 0.166); o.closePath();
-      const h = new THREE.Path(); h.moveTo(-0.135, 0.176); h.lineTo(-0.135, 0.212); h.lineTo(0.25, 0.212); h.lineTo(0.25, 0.176); h.closePath(); o.holes.push(h);
-      return (famasH = kpart(o, 0.024, 0x2b3035, 1, { bev: 0.002 }));
+      // Slim like the real one (and CS's): a thin top bar on a sloped rear post and a front sight post
+      const o = new THREE.Shape(); o.moveTo(-0.17, 0.166); o.lineTo(-0.15, 0.222); o.lineTo(0.268, 0.222); o.lineTo(0.284, 0.166); o.closePath();
+      const h = new THREE.Path(); h.moveTo(-0.142, 0.172); h.lineTo(-0.128, 0.212); h.lineTo(0.258, 0.212); h.lineTo(0.262, 0.172); h.closePath(); o.holes.push(h);
+      return (famasH = kpart(o, 0.014, 0x2b3035, 1, { bev: 0.0015 }));
+    }
+    // Suppressor screwed on at the muzzle (the CS USP-S has one): [length, radius] in metres
+    const silCache = new Map();
+    function silencerGeo(id, mz) {
+      if (silCache.has(id)) return silCache.get(id);
+      const [len, rad] = REAL[id].silencer, geo = new THREE.CylinderGeometry(rad, rad, len, 16, 1, false);
+      geo.rotateX(Math.PI / 2); geo.translate(mz.x, mz.y, mz.z - len / 2 + 0.004);
+      const n = geo.attributes.position.count, cols = new Float32Array(n * 3).fill(0.16), pa = new Float32Array(n).fill(1);
+      geo.setAttribute('color', new THREE.BufferAttribute(cols, 3)); geo.setAttribute('aPaint', new THREE.BufferAttribute(pa, 1));
+      silCache.set(id, geo); return geo;
     }
     function realGun(id, skin) {
       const r = realGeometry(id); if (!r) return null;
       const g = new THREE.Group(), m = new THREE.Mesh(r.geo, skin ? skinMat(id, skin, r) : realMat);
       g.add(m);
       if (REAL[id].handle) g.add(new THREE.Mesh(famasHandle(), m.material));
-      g.userData.muzzle = r.muzzle.clone(); g.userData.gripL = r.fore; g.userData.real = id;
+      g.userData.muzzle = r.muzzle.clone();
+      if (REAL[id].silencer) { g.add(new THREE.Mesh(silencerGeo(id, r.muzzle), m.material)); g.userData.muzzle.z -= REAL[id].silencer[0]; } g.userData.gripL = r.fore; g.userData.real = id;
       return g;
     }
 
