@@ -158,16 +158,18 @@
     // Quaternius "Ultimate Gun Pack" (CC0), baked into bombsite-guns.js by bombsite/obj2js.py. The models face +x with y up.
     // len: length in metres · grip: [x, y] of the shooting hand in model units · fore: [x, y] of the support hand (null = pistol hold) ·
     // angle: how far the grip leans back (degrees) · lift: brightens the pack's dark colours · tint: colour swaps
+    // cut: [x0, x1, y0, y1] boxes in model units whose triangles are dropped · handle: add the FAMAS carry handle
+    // Lengths are the real guns' (Glock 18, H&K USP, Desert Eagle, MP9, AK-47, M4A1, Galil ARM, FAMAS F1, SSG 08, AWM); models were matched to photos side on
     const REAL = {
       glock: { len: 0.2, grip: [-0.03, -0.13], fore: null, angle: 12 },
-      usp: { len: 0.25, grip: [-0.03, -0.12], fore: null, angle: 12 },
-      deagle: { len: 0.27, grip: [0.03, 0.2], fore: null, angle: 14, tint: { 0x414241: 0xa9aeb5, 0x555659: 0x8a8f96 } },
-      smg: { len: 0.55, grip: [0.0, 0.05], fore: [1.45, 0.6], angle: 20 },
+      usp: { len: 0.2, grip: [-0.02, 0.0], fore: null, angle: 12, tint: { 0x51443b: 0x232426 } },
+      deagle: { len: 0.27, grip: [-0.03, -0.12], fore: null, angle: 14, tint: { 0x414241: 0xa9aeb5, 0x555659: 0x8a8f96 } },
+      smg: { len: 0.52, grip: [0.0, 0.0], fore: [1.5, 0.27], angle: 16, vgrip: true },
       shotgun: { len: 1.0, grip: [0.15, -0.25], fore: [1.86, 0.1], angle: 40 },
-      galil: { len: 0.95, grip: [-0.15, -0.28], fore: [2.05, 0.55], angle: 18 },
-      famas: { len: 0.75, grip: [0.0, -0.1], fore: [1.96, 0.3], angle: 12, vgrip: true },
-      ak: { len: 0.92, grip: [-0.15, -0.28], fore: [2.05, 0.55], angle: 18 },
-      m4: { len: 0.88, grip: [-0.15, -0.28], fore: [1.92, 0.65], angle: 18 },
+      galil: { len: 0.975, grip: [-0.15, -0.28], fore: [2.05, 0.55], angle: 18 },
+      famas: { len: 0.757, grip: [0.0, -0.1], fore: [1.85, 0.5], angle: 12, cut: [[1.7, 2.35, -1, 0.33]], handle: true },
+      ak: { len: 0.88, grip: [-0.15, -0.28], fore: [2.05, 0.55], angle: 18 },
+      m4: { len: 0.84, grip: [-0.15, -0.28], fore: [1.92, 0.65], angle: 18 },
       scout: { len: 1.05, grip: [-0.2, -0.15], fore: [1.78, 0.05], angle: 40 },
       awp: { len: 1.2, grip: [-0.1, -0.22], fore: [1.82, 0.25], angle: 30 },
       knife: { len: 0.29, grip: [0.0, -0.02], fore: null, angle: 0, knife: true },
@@ -180,7 +182,7 @@
       if (!d || !R) { realCache.set(id, null); return null; }
       const raw = atob(d.p), bytes = new Uint8Array(raw.length);
       for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-      const q = new Int16Array(bytes.buffer), b = d.b, n = q.length, pos = new Float32Array(n);
+      const q = new Int16Array(bytes.buffer), b = d.b; let n = q.length, pos = new Float32Array(n);
       const s = R.len / (b[3] - b[0]), gx = R.grip[0], gy = R.grip[1];
       // model (x forward, y up, z side) -> gun space (-z forward, y up, x side), grip at the origin
       let muzY = 0, muzN = 0;
@@ -189,7 +191,7 @@
         pos[i] = mz * s; pos[i + 1] = (my - gy) * s; pos[i + 2] = -(mx - gx) * s;
         if (mx > b[3] - (b[3] - b[0]) * 0.015) { muzY += pos[i + 1]; muzN++; }
       }
-      const m = atob(d.m), col = new Float32Array(n), c = new THREE.Color(), lift = R.lift || 1.6;
+      const m = atob(d.m), c = new THREE.Color(), lift = R.lift || 1.6; let col = new Float32Array(n);
       const cols = d.c.map(h => { c.setHex(R.tint && R.tint[h] !== undefined ? R.tint[h] : h); return [Math.min(1, c.r * lift + 0.035), Math.min(1, c.g * lift + 0.035), Math.min(1, c.b * lift + 0.035)]; });
       for (let t = 0; t < m.length; t++) { const cc = cols[m.charCodeAt(t)]; for (let k = 0; k < 3; k++) col.set(cc, t * 9 + k * 3); }
       // Skin paint mask: everything takes paint except the darkest part (barrel, grip tape...) when it is a small share
@@ -197,8 +199,19 @@
       let dark = -1, dl = 9;
       cols.forEach((cc, i) => { const l = cc[0] * 0.3 + cc[1] * 0.59 + cc[2] * 0.11; if (share[i] && l < dl) { dl = l; dark = i; } });
       if (d.c.length < 2 || share[dark] > m.length * 0.4 || R.knife) dark = -1;
-      const paint = new Float32Array(n / 3);
+      let paint = new Float32Array(n / 3);
       for (let t = 0; t < m.length; t++) { const v = m.charCodeAt(t) === dark ? 0 : 1; paint[t * 3] = paint[t * 3 + 1] = paint[t * 3 + 2] = v; }
+      if (R.cut) {
+        // Drop the parts the real gun doesn't have (boxes turned into gun space: z range, then y range)
+        const boxes = R.cut.map(([x0, x1, y0, y1]) => [-(x1 - gx) * s, -(x0 - gx) * s, (y0 - gy) * s, (y1 - gy) * s]), keep = [];
+        for (let t = 0; t < n / 9; t++) {
+          const o = t * 9, cy = (pos[o + 1] + pos[o + 4] + pos[o + 7]) / 3, cz = (pos[o + 2] + pos[o + 5] + pos[o + 8]) / 3;
+          if (!boxes.some(B => cz > B[0] && cz < B[1] && cy > B[2] && cy < B[3])) keep.push(t);
+        }
+        const P = new Float32Array(keep.length * 9), C = new Float32Array(keep.length * 9), A = new Float32Array(keep.length * 3);
+        keep.forEach((t, i) => { P.set(pos.subarray(t * 9, t * 9 + 9), i * 9); C.set(col.subarray(t * 9, t * 9 + 9), i * 9); A.set(paint.subarray(t * 3, t * 3 + 3), i * 3); });
+        pos = P; col = C; paint = A; n = P.length;
+      }
       let zMin = 9, zMax = -9; for (let i = 2; i < n; i += 3) { zMin = Math.min(zMin, pos[i]); zMax = Math.max(zMax, pos[i]); }
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
@@ -269,10 +282,19 @@
       m.customProgramCacheKey = () => 'bsSkin';
       skinCache.set(key, m); return m;
     }
+    // FAMAS carry handle over the body, in gun space (metres forward of the grip, up)
+    let famasH = null;
+    function famasHandle() {
+      if (famasH) return famasH;
+      const o = new THREE.Shape(); o.moveTo(-0.175, 0.166); o.lineTo(-0.152, 0.232); o.lineTo(0.262, 0.232); o.lineTo(0.29, 0.166); o.closePath();
+      const h = new THREE.Path(); h.moveTo(-0.135, 0.176); h.lineTo(-0.135, 0.212); h.lineTo(0.25, 0.212); h.lineTo(0.25, 0.176); h.closePath(); o.holes.push(h);
+      return (famasH = kpart(o, 0.024, 0x2b3035, 1, { bev: 0.002 }));
+    }
     function realGun(id, skin) {
       const r = realGeometry(id); if (!r) return null;
       const g = new THREE.Group(), m = new THREE.Mesh(r.geo, skin ? skinMat(id, skin, r) : realMat);
       g.add(m);
+      if (REAL[id].handle) g.add(new THREE.Mesh(famasHandle(), m.material));
       g.userData.muzzle = r.muzzle.clone(); g.userData.gripL = r.fore; g.userData.real = id;
       return g;
     }
@@ -321,8 +343,8 @@
           // Claw blade out of the pinky end, finger ring at the index end
           const blade = new THREE.Shape();
           blade.moveTo(-0.04, -0.0115);
-          blade.bezierCurveTo(-0.1, -0.02, -0.148, 0.018, -0.128, 0.084);
-          blade.bezierCurveTo(-0.118, 0.045, -0.09, 0.019, -0.04, 0.0115);
+          blade.bezierCurveTo(-0.105, -0.019, -0.158, 0.004, -0.166, 0.062);
+          blade.bezierCurveTo(-0.142, 0.03, -0.1, 0.014, -0.04, 0.0115);
           const h = new THREE.Shape(), a = Math.atan2(0.0115, -0.016);
           h.moveTo(-0.046, 0.0115); h.lineTo(0.052, 0.0115); h.absarc(0.068, 0, 0.0195, a, -a, true);
           h.lineTo(0.032, -0.0115); h.quadraticCurveTo(0.024, -0.017, 0.016, -0.0115); h.quadraticCurveTo(0.007, -0.017, -0.002, -0.0115);
@@ -347,13 +369,14 @@
         name: 'Bowie Knife', view: [0.19, -0.13, -0.44, 0.5, 0.7, -0.4], hold: [0, 0, 180], arm: [0.1, -0.34, 0.44], draw: 0.6, inspect: 2.4,
         build() {
           const blade = new THREE.Shape();
-          blade.moveTo(0.058, 0.0115); blade.lineTo(0.18, 0.0115); blade.quadraticCurveTo(0.215, 0.009, 0.245, -0.004);
-          blade.quadraticCurveTo(0.226, -0.0185, 0.19, -0.019); blade.lineTo(0.07, -0.019); blade.lineTo(0.058, -0.014); blade.closePath();
+          // Clip point: straight spine, then a concave clip down to a tip above the middle; the edge sweeps up in a belly
+          blade.moveTo(0.058, 0.012); blade.lineTo(0.165, 0.012); blade.quadraticCurveTo(0.222, -0.004, 0.268, 0.0);
+          blade.quadraticCurveTo(0.248, -0.027, 0.195, -0.027); blade.lineTo(0.074, -0.027); blade.lineTo(0.066, -0.019); blade.lineTo(0.058, -0.019); blade.closePath();
           const h = new THREE.Shape();
           h.moveTo(-0.05, 0.0105); h.quadraticCurveTo(0, 0.0135, 0.05, 0.011); h.lineTo(0.05, -0.0115); h.quadraticCurveTo(0, -0.0155, -0.05, -0.012); h.closePath();
           return {
             blade: kpart(blade, 0.0055, KCOL.steel, 1, { grind: 'bottom' }), handle: kpart(h, 0.014, KCOL.wood, 0, { bev: 0.004, bs: 2 }),
-            guard: kpart(rrect(0.049, -0.024, 0.058, 0.019, 0.003), 0.011, KCOL.brass, 0, { bev: 0.002 }),
+            guard: kpart(rrect(0.049, -0.036, 0.058, 0.026, 0.0035), 0.012, KCOL.brass, 0, { bev: 0.002 }),
             pommel: kpart(rrect(-0.061, -0.0135, -0.049, 0.012, 0.004), 0.017, KCOL.brass, 0, { bev: 0.002 }),
           };
         },

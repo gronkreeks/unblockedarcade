@@ -3,8 +3,9 @@ Bombsite art from other people
 Guns (bombsite-guns.js)
   "Ultimate Gun Pack" by Quaternius, CC0 (public domain).
   https://quaternius.com  ·  https://opengameart.org/content/low-poly-guns-pack
-  Models used: Pistol_4, Pistol_5, Pistol_6, SubmachineGun_2, Shotgun_3, AssaultRifle_2, AssaultRifle_5,
-  AssaultRifle2_1, Bullpup_1, SniperRifle_3, SniperRifle_4, Bayonet. The OBJ files were baked into
+  Models used: Pistol_5 (P-18), Pistol_1 (K-45), Pistol_6 (Viper .50), SubmachineGun_3, Shotgun_3, AssaultRifle_4 (Galil),
+  AssaultRifle_2 (AK), AssaultRifle2_1 (M4), Bullpup_1 (FAMAS, foregrip removed and a carry handle added in code),
+  SniperRifle_3, SniperRifle_4, Bayonet. Each was picked by comparing it side on with photos of the real gun. The OBJ files were baked into
   bombsite-guns.js with bombsite/obj2js.py (positions as 16-bit numbers, one colour per material).
 
 Hands (bombsite/hand.glb)

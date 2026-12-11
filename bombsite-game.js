@@ -1735,9 +1735,11 @@
     else if (k === 'knife') { px = 0.22; py = -0.22; pz = -0.42; ry = 0.15; }
     if (k === 'nade' || k === 'bottle') { px = 0.2; py = -0.24; pz = -0.45; }
     if (k === 'bomb') { px = 0.12; py = -0.27; pz = -0.5; }
-    if (k === 'pistol' || k === 'deagle' || k === 'zeus') { px = 0.19; py = -0.2; pz = -0.56; ry = 0.08; }
-    // Long guns sit low and turned in, so the stock runs off the bottom right like it's at your shoulder
-    if (k === 'rifle' || k === 'bullpup' || k === 'smg' || k === 'shotgun' || k === 'sniper') { px = 0.21; py = -0.33; pz = -0.58; ry = 0.18; }
+    // Matched to CS first-person screenshots: pistols low and pointed into the screen with the hands running off the bottom,
+    // long guns seen from above and behind with the stock off the bottom right and the front sight just right of the crosshair
+    if (k === 'pistol' || k === 'deagle' || k === 'zeus') { px = 0.07; py = -0.15; pz = -0.28; rx = 0.02; ry = -0.1; }
+    if (k === 'smg') { px = 0.13; py = -0.2; pz = -0.34; rx = 0.04; ry = -0.12; }
+    if (k === 'rifle' || k === 'bullpup' || k === 'shotgun' || k === 'sniper') { px = 0.17; py = -0.27; pz = -0.27; rx = 0.2; ry = -0.05; }
     px += Math.cos(vmState.bob) * 0.012 * bobA + vmState.swayX; py += -Math.abs(Math.sin(vmState.bob)) * 0.012 * bobA + vmState.swayY;
     pz += vmState.kick * 0.05; rx += vmState.kick * 0.1;
     py -= e.crouch * 0.01;
