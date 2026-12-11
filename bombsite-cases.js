@@ -14,6 +14,8 @@
     exotic: { name: 'Exotic', col: '#f5c518', odds: 0.26 },
   };
   const RAR_ORDER = ['standard', 'elite', 'prized', 'legend', 'exotic'];
+  const KNIFE_NAME = { karambit: '★ Karambit', butterfly: '★ Butterfly Knife', bowie: '★ Bowie Knife' };
+  const nameOf = s => s.knife ? KNIFE_NAME[s.knife] : GUN_NAME[s.gun];
   const GUN_NAME = { glock: 'P-18', usp: 'K-45', deagle: 'Viper .50', smg: 'Hornet', shotgun: 'Brawler', galil: 'Scrapper', famas: 'Burstline', ak: 'AR-7', m4: 'M-Carbine', scout: 'Scout', awp: 'Longbow', knife: '★ Knife' };
 
   // ── The Dunehold Case ──
@@ -34,9 +36,17 @@
     { id: 'mcarbine-solar', gun: 'm4', name: 'Solar Flare', r: 'prized', pat: 'fade', c: [0xd1261b, 0xff8a1f, 0xfff07a], scale: 20, shine: 0.35 },
     { id: 'ar7-inferno', gun: 'ak', name: 'Inferno', r: 'legend', pat: 'marble', c: [0x1a0a06, 0xff4a12, 0xffd23a], scale: 7, shine: 0.3 },
     { id: 'longbow-storm', gun: 'awp', name: 'Storm', r: 'legend', pat: 'marble', c: [0x18203a, 0x4fc3ff, 0xf2fbff], scale: 6, shine: 0.4 },
-    { id: 'knife-fade', gun: 'knife', name: 'Fade', r: 'exotic', pat: 'fade', c: [0xffd64a, 0xff3fa4, 0x7a3cff], scale: 40, shine: 0.85, wear: [0, 0.08] },
-    { id: 'knife-gold', gun: 'knife', name: 'Gold Leaf', r: 'exotic', pat: 'solid', c: [0xf0c050, 0xa87418, 0xa87418], scale: 30, shine: 1, wear: [0, 0.2] },
-    { id: 'knife-night', gun: 'knife', name: 'Night Tiger', r: 'exotic', pat: 'tiger', c: [0x2a2f3a, 0x0a0b0e, 0x6c7890], scale: 30, shine: 0.6 },
+    // Exotic: knives. knife = which knife model; pat 'none' = plain steel
+    { id: 'knife-fade', gun: 'knife', knife: 'karambit', name: 'Fade', r: 'exotic', pat: 'fade', c: [0xffd64a, 0xff3fa4, 0x7a3cff], scale: 40, shine: 0.85, wear: [0, 0.08] },
+    { id: 'knife-gold', gun: 'knife', knife: 'butterfly', name: 'Gold Leaf', r: 'exotic', pat: 'solid', c: [0xf0c050, 0xa87418, 0xa87418], scale: 30, shine: 1, wear: [0, 0.2] },
+    { id: 'knife-night', gun: 'knife', knife: 'bowie', name: 'Night Tiger', r: 'exotic', pat: 'tiger', c: [0x2a2f3a, 0x0a0b0e, 0x6c7890], scale: 30, shine: 0.6 },
+    { id: 'karambit-plain', gun: 'knife', knife: 'karambit', name: 'Plain', r: 'exotic', pat: 'none', c: [0xffffff], wear: [0, 0.5] },
+    { id: 'karambit-amber', gun: 'knife', knife: 'karambit', name: 'Amber Tiger', r: 'exotic', pat: 'tiger', c: [0xf2a33a, 0x2a1606, 0xffd08a], scale: 34, shine: 0.7, wear: [0, 0.1] },
+    { id: 'butterfly-plain', gun: 'knife', knife: 'butterfly', name: 'Plain', r: 'exotic', pat: 'none', c: [0xffffff], wear: [0, 0.5] },
+    { id: 'butterfly-deepsea', gun: 'knife', knife: 'butterfly', name: 'Deep Sea', r: 'exotic', pat: 'marble', c: [0x061a3a, 0x1fa3ff, 0x9ff3ff], scale: 22, shine: 0.7 },
+    { id: 'bowie-plain', gun: 'knife', knife: 'bowie', name: 'Plain', r: 'exotic', pat: 'none', c: [0xffffff], wear: [0, 0.5] },
+    { id: 'bowie-fade', gun: 'knife', knife: 'bowie', name: 'Fade', r: 'exotic', pat: 'fade', c: [0xffd64a, 0xff3fa4, 0x7a3cff], scale: 40, shine: 0.85, wear: [0, 0.08] },
+    { id: 'bowie-storm', gun: 'knife', knife: 'bowie', name: 'Storm', r: 'exotic', pat: 'marble', c: [0x18203a, 0x4fc3ff, 0xf2fbff], scale: 18, shine: 0.5 },
   ];
   const SKIN = Object.fromEntries(SKINS.map(s => [s.id, s]));
   const CASE = { id: 'dunehold', name: 'Dunehold Case', skins: SKINS };
@@ -55,7 +65,7 @@
   // What a single owned item looks like to the gun models
   function skinOf(item) {
     const s = SKIN[item.s];
-    return { id: s.id + ':' + item.seed, pat: s.pat, c: s.c, scale: s.scale, shine: s.shine || 0, wear: item.w, seed: (item.seed % 97) * 0.731 };
+    return { id: s.id + ':' + item.seed, knife: s.knife, pat: s.pat, c: s.c, scale: s.scale, shine: s.shine || 0, wear: item.w, seed: (item.seed % 97) * 0.731 };
   }
   // The skin equipped on a gun model id (look), or null
   function skinFor(gun) {
@@ -153,7 +163,7 @@
     box.innerHTML = items.map(it => {
       const s = SKIN[it.s], on = inv.eq[s.gun] === it.u;
       return `<button type="button" class="skin${on ? ' eq' : ''}" data-u="${esc(it.u)}" style="--rc:${RAR[s.r].col}" title="${on ? 'Click to unequip' : 'Click to equip'}">
-        <img alt="" src="${thumb(s.gun, skinOf(it))}"><b>${esc(GUN_NAME[s.gun])} | ${esc(s.name)}</b><small>${wearName(it.w)} · ${it.w.toFixed(3)}</small>${on ? '<em>Equipped</em>' : ''}</button>`;
+        <img alt="" src="${thumb(s.gun, skinOf(it))}"><b>${esc(nameOf(s))} | ${esc(s.name)}</b><small>${wearName(it.w)} · ${it.w.toFixed(3)}</small>${on ? '<em>Equipped</em>' : ''}</button>`;
     }).join('');
   }
   function toggleEquip(uid) {
@@ -163,7 +173,7 @@
     save(); renderInv(); if (onChange) onChange();
   }
   function renderOdds() {
-    $('csOdds').innerHTML = RAR_ORDER.map(r => `<div class="oddrow" style="--rc:${RAR[r].col}"><span>${RAR[r].name}</span><b>${RAR[r].odds}%</b><small>${SKINS.filter(s => s.r === r).map(s => esc(GUN_NAME[s.gun] + ' | ' + s.name)).join(' · ')}</small></div>`).join('');
+    $('csOdds').innerHTML = RAR_ORDER.map(r => `<div class="oddrow" style="--rc:${RAR[r].col}"><span>${RAR[r].name}</span><b>${RAR[r].odds}%</b><small>${SKINS.filter(s => s.r === r).map(s => esc(nameOf(s) + ' | ' + s.name)).join(' · ')}</small></div>`).join('');
   }
 
   // ── Opening ──
@@ -184,7 +194,7 @@
       const pool = SKINS.filter(s => s.r === r); strip.push(pool[Math.random() * pool.length | 0]);
     }
     const reel = $('csReel');
-    reel.innerHTML = strip.map(s => s ? `<div class="tile" style="--rc:${RAR[s.r].col}"><img alt="" src="${thumb(s.gun, { id: s.id, pat: s.pat, c: s.c, scale: s.scale, shine: s.shine || 0, wear: 0.05, seed: 3 })}"><span>${esc(GUN_NAME[s.gun])}</span><b>${esc(s.name)}</b></div>`
+    reel.innerHTML = strip.map(s => s ? `<div class="tile" style="--rc:${RAR[s.r].col}"><img alt="" src="${thumb(s.gun, { id: s.id, knife: s.knife, pat: s.pat, c: s.c, scale: s.scale, shine: s.shine || 0, wear: 0.05, seed: 3 })}"><span>${esc(nameOf(s))}</span><b>${esc(s.name)}</b></div>`
       : `<div class="tile gold" style="--rc:${RAR.exotic.col}"><i>★</i><span>Rare special item</span></div>`).join('');
     $('csBox').hidden = false; $('csSpin').hidden = false; $('csReveal').hidden = true;
     const view = $('csWin').clientWidth || 600;
@@ -204,7 +214,7 @@
     spinning = false;
     const it = last, s = SKIN[it.s], rr = RAR[s.r];
     $('csSpin').hidden = true; $('csReveal').hidden = false;
-    $('csRevName').innerHTML = `${esc(GUN_NAME[s.gun])} | <b>${esc(s.name)}</b>`;
+    $('csRevName').innerHTML = `${esc(nameOf(s))} | <b>${esc(s.name)}</b>`;
     $('csRevRar').textContent = rr.name; $('csReveal').style.setProperty('--rc', rr.col);
     $('csRevWear').textContent = `${wearName(it.w)} · wear ${it.w.toFixed(3)} · pattern ${it.seed}`;
     $('csEquip').textContent = inv.eq[s.gun] === it.u ? 'Equipped' : 'Equip';

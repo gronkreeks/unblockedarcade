@@ -387,6 +387,7 @@
   function knifeAttack(e, stab) {
     const d = WD.knife;
     e.nextFire = T + (stab ? 1.0 : 0.45); e.swingT = T; e.swingAlt = stab;
+    if (e.isPlayer && !stab) vmState.swingN++;
     audio.shot('knife', e.isPlayer ? null : eyePos(e), 0.8);
     const eye = eyePos(e), f = fwd(e.yaw, e.pitch), range = stab ? 1.6 : 1.9;
     let best = null, bt = range, bg = 'chest';
@@ -1706,7 +1707,7 @@
 
   // ══════════════ First-person view model ══════════════
   let vm = null, vmKey = '', vmFlash = null;
-  const vmState = { kick: 0, drawT: -9, flashT: -9, swayX: 0, swayY: 0, mdx: 0, mdy: 0, bob: 0 };
+  const vmState = { kick: 0, drawT: -9, flashT: -9, swayX: 0, swayY: 0, mdx: 0, mdy: 0, bob: 0, inspectT: -99, swingN: 0 };
   function updateVM(dt) {
     const e = player;
     const show = G && camMode === 'fp' && e.alive && !(e.scope && cur(e) && cur(e).def.scope);
@@ -1729,7 +1730,9 @@
     if (e.onGround) vmState.bob += dt * sp * 1.6;
     const bobA = Math.min(1, sp / 6) * (e.onGround ? 1 : 0);
     let px = 0.2, py = -0.21, pz = -0.5, rx = 0, ry = 0.06, rz = 0;
-    if (k === 'knife') { px = 0.22; py = -0.22; pz = -0.42; ry = 0.15; }
+    const kv = k === 'knife' && vm.userData.view;
+    if (kv) { px = kv[0]; py = kv[1]; pz = kv[2]; rx = kv[3]; ry = kv[4]; rz = kv[5]; }
+    else if (k === 'knife') { px = 0.22; py = -0.22; pz = -0.42; ry = 0.15; }
     if (k === 'nade' || k === 'bottle') { px = 0.2; py = -0.24; pz = -0.45; }
     if (k === 'bomb') { px = 0.12; py = -0.27; pz = -0.5; }
     if (k === 'pistol' || k === 'deagle' || k === 'zeus') { px = 0.19; py = -0.2; pz = -0.56; ry = 0.08; }
@@ -1738,14 +1741,14 @@
     px += Math.cos(vmState.bob) * 0.012 * bobA + vmState.swayX; py += -Math.abs(Math.sin(vmState.bob)) * 0.012 * bobA + vmState.swayY;
     pz += vmState.kick * 0.05; rx += vmState.kick * 0.1;
     py -= e.crouch * 0.01;
-    const dk = clamp((T - vmState.drawT) / 0.4, 0, 1);
+    const dk = kv ? 1 : clamp((T - vmState.drawT) / 0.4, 0, 1);
     py -= (1 - dk) * (1 - dk) * 0.22; rx -= (1 - dk) * 0.7;
     if (e.reloadUntil) {
       const w = cur(e), dur = w && w.def.shell ? 0.5 : w ? w.def.reload : 2, ph = w && w.def.shell ? 0.5 : clamp((T - e.reloadStart) / dur, 0, 1);
       const dip = Math.sin(ph * PI);
       py -= dip * 0.07; rz += dip * 0.55; rx += dip * 0.25;
     }
-    if (k === 'knife' && T - e.swingT < 0.32) {
+    if (k === 'knife' && !kv && T - e.swingT < 0.32) {
       const s = (T - e.swingT) / 0.32, a = Math.sin(s * PI);
       if (e.swingAlt) { pz -= a * 0.12; rx -= a * 0.3; } else { ry += a * 1.1; rz -= a * 0.6; px -= a * 0.08; }
     }
@@ -1753,6 +1756,11 @@
     if (e.planting) { py -= 0.05; rx += 0.6; }
     if (e.defusing) { py -= 0.3; }
     vm.position.set(px, py, pz); vm.rotation.set(rx, ry, rz);
+    // Knife: draw, slashes, stab and inspect (F) on top of the resting pose
+    if (kv) {
+      const insp = vmState.inspectT > vmState.drawT && vmState.inspectT > e.swingT ? T - vmState.inspectT : -1;
+      models.knifeAnim(vm, { draw: T - vmState.drawT, swing: T - e.swingT, alt: e.swingAlt, n: vmState.swingN, inspect: insp });
+    }
     vmFlash.visible = T - vmState.flashT < 0.045;
     if (vmFlash.visible) vmFlash.material.rotation = Math.random() * 6;
   }
@@ -2154,6 +2162,7 @@
     else if (c === 'KeyR') startReload(e);
     else if (c === 'KeyE') useKey();
     else if (c === 'KeyG') doDrop(e);
+    else if (c === 'KeyF') { if (cur(e) && cur(e).def.melee && T >= e.nextFire) vmState.inspectT = T; }
   });
   function doDrop(e) {
     if (NET.client) {

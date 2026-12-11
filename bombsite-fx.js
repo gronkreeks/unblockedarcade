@@ -277,6 +277,182 @@
       return g;
     }
 
+    // ── Knives ──
+    // Built from extruded outlines, so each knife can come apart for its tricks (butterfly handles, karambit spin).
+    // Knife space is the closed hand's own frame: origin at the fist centre, handle along z, index finger toward -z.
+    // Outlines are drawn with x = forward (toward -z) and y = up; thickness runs along x.
+    const KM = new THREE.Matrix4().set(0, 0, 1, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 0, 1);
+    function kpart(shape, thick, col, paint, o) {
+      o = o || {};
+      const bev = o.bev !== undefined ? o.bev : Math.min(0.0012, thick * 0.3);
+      const geo = new THREE.ExtrudeGeometry(shape, { depth: thick, bevelEnabled: bev > 0, bevelThickness: bev, bevelSize: bev, bevelSegments: o.bs || 1, curveSegments: o.seg || 14 });
+      geo.translate(0, 0, -thick / 2); geo.applyMatrix4(KM);
+      const p = geo.attributes.position, n = p.count;
+      if (o.grind) {
+        // Thin the blade toward its edge (the low side of each slice, or the high side for grind 'top')
+        const bins = new Map(), key = i => Math.round(p.getZ(i) / 0.004);
+        for (let i = 0; i < n; i++) { const k = key(i), y = p.getY(i), b = bins.get(k); if (!b) bins.set(k, [y, y]); else { if (y < b[0]) b[0] = y; if (y > b[1]) b[1] = y; } }
+        for (let i = 0; i < n; i++) {
+          const b = bins.get(key(i)), h = Math.max(1e-4, b[1] - b[0]); let t = (p.getY(i) - b[0]) / h; if (o.grind === 'top') t = 1 - t;
+          p.setX(i, p.getX(i) * (0.15 + 0.85 * Math.min(1, t * 1.7)));
+        }
+      }
+      geo.computeVertexNormals();
+      const c = new THREE.Color(col), cols = new Float32Array(n * 3), pa = new Float32Array(n).fill(paint ? 1 : 0);
+      for (let i = 0; i < n; i++) { cols[i * 3] = c.r; cols[i * 3 + 1] = c.g; cols[i * 3 + 2] = c.b; }
+      geo.setAttribute('color', new THREE.BufferAttribute(cols, 3)); geo.setAttribute('aPaint', new THREE.BufferAttribute(pa, 1));
+      return geo;
+    }
+    function rrect(x0, y0, x1, y1, r) {
+      const s = new THREE.Shape();
+      s.moveTo(x0 + r, y0); s.lineTo(x1 - r, y0); s.quadraticCurveTo(x1, y0, x1, y0 + r); s.lineTo(x1, y1 - r); s.quadraticCurveTo(x1, y1, x1 - r, y1);
+      s.lineTo(x0 + r, y1); s.quadraticCurveTo(x0, y1, x0, y1 - r); s.lineTo(x0, y0 + r); s.quadraticCurveTo(x0, y0, x0 + r, y0); return s;
+    }
+    function slot(s, x0, x1, y, r) { const h = new THREE.Path(); h.absarc(x1, y, r, -Math.PI / 2, Math.PI / 2, false); h.absarc(x0, y, r, Math.PI / 2, Math.PI * 1.5, false); s.holes.push(h); }
+    const KCOL = { steel: 0xc9d0d8, dark: 0x2c2f34, wood: 0x7a4a28, brass: 0xc59a45, bfly: 0x9aa2ab };
+    // view: where the hand and knife sit on screen (position, rotation) · hold: hand rotation in degrees · elbow: where the sleeve goes
+    // draw / inspect: animation lengths in seconds
+    const KNIFE_DEFS = {
+      bayonet: { name: 'Knife', view: [0.19, -0.13, -0.44, 0.5, 0.7, -0.4], hold: [0, 0, 180], elbow: [0.3, -0.22, 0.1], draw: 0.6, inspect: 2.4 },
+      karambit: {
+        name: 'Karambit', view: [0.2, -0.1, -0.44, 1.35, 0.6, 2.8], hold: [0, 0, 180], elbow: [0, -0.12, 0.17], draw: 0.75, inspect: 2.8,
+        build() {
+          // Claw blade out of the pinky end, finger ring at the index end
+          const blade = new THREE.Shape();
+          blade.moveTo(-0.04, -0.0115);
+          blade.bezierCurveTo(-0.1, -0.02, -0.148, 0.018, -0.128, 0.084);
+          blade.bezierCurveTo(-0.118, 0.045, -0.09, 0.019, -0.04, 0.0115);
+          const h = new THREE.Shape(), a = Math.atan2(0.0115, -0.016);
+          h.moveTo(-0.046, 0.0115); h.lineTo(0.052, 0.0115); h.absarc(0.068, 0, 0.0195, a, -a, true);
+          h.lineTo(0.032, -0.0115); h.quadraticCurveTo(0.024, -0.017, 0.016, -0.0115); h.quadraticCurveTo(0.007, -0.017, -0.002, -0.0115);
+          h.quadraticCurveTo(-0.011, -0.017, -0.02, -0.0115); h.lineTo(-0.046, -0.0115); h.closePath();
+          const ring = new THREE.Path(); ring.absarc(0.068, 0, 0.0125, 0, Math.PI * 2, true); h.holes.push(ring);
+          return { blade: kpart(blade, 0.004, KCOL.steel, 1), handle: kpart(h, 0.012, KCOL.dark, 0, { bev: 0.0025 }) };
+        },
+      },
+      butterfly: {
+        name: 'Butterfly Knife', view: [0.19, -0.13, -0.44, 0.5, 0.7, -0.4], hold: [0, 0, 180], elbow: [0.3, -0.22, 0.1], draw: 0.9, inspect: 3.0,
+        build() {
+          // Blade and handles are drawn from the pivot (x = 0); the handles fold back over the blade when shut
+          const blade = new THREE.Shape();
+          blade.moveTo(0, 0.006); blade.lineTo(0.014, 0.009); blade.lineTo(0.086, 0.009); blade.quadraticCurveTo(0.101, 0.007, 0.114, 0.001);
+          blade.quadraticCurveTo(0.097, -0.0105, 0.076, -0.0105); blade.lineTo(0.017, -0.0105); blade.lineTo(0.012, -0.007); blade.lineTo(0, -0.006); blade.closePath();
+          const h = rrect(-0.114, -0.0105, 0.004, 0.0105, 0.006);
+          slot(h, -0.098, -0.08, 0, 0.0034); slot(h, -0.068, -0.05, 0, 0.0034); slot(h, -0.038, -0.022, 0, 0.0034);
+          return { blade: kpart(blade, 0.0032, KCOL.steel, 1, { grind: 'bottom' }), handle: kpart(h, 0.0055, KCOL.bfly, 0, { bev: 0.0012 }) };
+        },
+      },
+      bowie: {
+        name: 'Bowie Knife', view: [0.19, -0.13, -0.44, 0.5, 0.7, -0.4], hold: [0, 0, 180], elbow: [0.3, -0.22, 0.1], draw: 0.6, inspect: 2.4,
+        build() {
+          const blade = new THREE.Shape();
+          blade.moveTo(0.058, 0.0115); blade.lineTo(0.18, 0.0115); blade.quadraticCurveTo(0.215, 0.009, 0.245, -0.004);
+          blade.quadraticCurveTo(0.226, -0.0185, 0.19, -0.019); blade.lineTo(0.07, -0.019); blade.lineTo(0.058, -0.014); blade.closePath();
+          const h = new THREE.Shape();
+          h.moveTo(-0.05, 0.0105); h.quadraticCurveTo(0, 0.0135, 0.05, 0.011); h.lineTo(0.05, -0.0115); h.quadraticCurveTo(0, -0.0155, -0.05, -0.012); h.closePath();
+          return {
+            blade: kpart(blade, 0.0055, KCOL.steel, 1, { grind: 'bottom' }), handle: kpart(h, 0.014, KCOL.wood, 0, { bev: 0.004, bs: 2 }),
+            guard: kpart(rrect(0.049, -0.024, 0.058, 0.019, 0.003), 0.011, KCOL.brass, 0, { bev: 0.002 }),
+            pommel: kpart(rrect(-0.061, -0.0135, -0.049, 0.012, 0.004), 0.017, KCOL.brass, 0, { bev: 0.002 }),
+          };
+        },
+      },
+    };
+    const knifeGeo = new Map();
+    function buildKnife(type, skin) {
+      const def = KNIFE_DEFS[type] || KNIFE_DEFS.bayonet, g = new THREE.Group(), parts = {};
+      g.userData.knife = { type: KNIFE_DEFS[type] ? type : 'bayonet', parts, def };
+      g.userData.muzzle = new THREE.Vector3(0, 0, -0.15); g.userData.gripL = null;
+      if (!def.build) {
+        // The default knife is the gun pack's bayonet, turned in the hand
+        const spin = new THREE.Group(), r = realGun('knife', skin) || new THREE.Group();
+        spin.add(r); g.add(spin); parts.spin = spin; return g;
+      }
+      if (!knifeGeo.has(type)) knifeGeo.set(type, def.build());
+      const G = knifeGeo.get(type), bb = new THREE.Box3().setFromBufferAttribute(G.blade.attributes.position);
+      const m = skin ? skinMat('k-' + type, skin, { zr: [bb.min.z, bb.max.z] }) : realMat;
+      const M = geo => new THREE.Mesh(geo, m);
+      if (type === 'karambit') {
+        // Spins around the finger ring (0, 0, -0.068)
+        const spin = new THREE.Group(), body = new THREE.Group();
+        spin.position.set(0, 0, -0.068); body.position.set(0, 0, 0.068);
+        body.add(M(G.blade), M(G.handle)); spin.add(body); g.add(spin); parts.spin = spin;
+      } else if (type === 'butterfly') {
+        // Pivot at the index end of the handles; handle B and the blade swing around it
+        const pv = -0.058, a = M(G.handle), bl = new THREE.Group(), hb = new THREE.Group(), spin = new THREE.Group();
+        a.position.set(0.0044, 0, pv); bl.position.set(0, 0, pv); hb.position.set(-0.0044, 0, pv);
+        bl.add(M(G.blade)); hb.add(M(G.handle)); spin.add(a, bl, hb); g.add(spin);
+        parts.blade = bl; parts.hB = hb; parts.spin = spin;
+      } else {
+        const spin = new THREE.Group();
+        for (const k of Object.keys(G)) spin.add(M(G[k]));
+        g.add(spin); parts.spin = spin;
+      }
+      return g;
+    }
+    // CS-style knife moves, played on the view model's arm (everything that moves together) and the knife's own parts.
+    // s: seconds since the draw, the last swing and the inspect started; alt = heavy stab; n = swing count (sides alternate)
+    const ease = t => t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t);
+    const bump = (t, a, b) => t <= a || t >= b ? 0 : Math.sin((t - a) / (b - a) * Math.PI);
+    const seg = (t, a, b) => ease((t - a) / (b - a));
+    const _kq = new THREE.Quaternion(), _ke = new THREE.Euler();
+    function knifeAnim(vm, s) {
+      const arm = vm.userData.arm, K = vm.userData.knife; if (!arm || !K) return;
+      const P = K.parts, type = K.type, D = K.def;
+      let px = 0, py = 0, pz = 0, rx = 0, ry = 0, rz = 0, spin = 0, bl = 0, hb = 0;
+      // Draw
+      if (s.draw < D.draw) {
+        const t = s.draw / D.draw, up = 1 - ease(t * 1.5);
+        py -= up * 0.12; rx -= up * 0.5;
+        if (type === 'butterfly') { const o = seg(t, 0.15, 0.95); bl = Math.PI * (1 - o); hb = -Math.PI * 2 * (1 - o); rz += bump(t, 0.1, 0.9) * 0.5; }
+        else if (type === 'karambit') spin = -Math.PI * 2 * (1 - seg(t, 0.1, 0.95));
+        else spin = Math.PI * 2 * (1 - seg(t, 0.05, 0.9));
+      }
+      // Inspect
+      if (s.inspect >= 0 && s.inspect < D.inspect) {
+        const t = s.inspect / D.inspect, show = bump(t, 0, 1);
+        if (type === 'karambit') {
+          spin -= Math.PI * 4 * seg(t, 0.08, 0.55);
+          const look = seg(t, 0.5, 0.65) * (1 - seg(t, 0.88, 1));
+          ry -= look * 0.35; rz += look * 0.5; px -= look * 0.05; py += look * 0.02;
+          py += show * 0.02;
+        } else if (type === 'butterfly') {
+          // Shut, open again with a whirl, then turn the blade to look at it
+          const c1 = seg(t, 0.05, 0.25), o1 = seg(t, 0.3, 0.5), c2 = seg(t, 0.5, 0.62), o2 = seg(t, 0.62, 0.76);
+          bl += Math.PI * (c1 - o1 + c2 - o2); hb += Math.PI * 2 * (c1 - o1) - Math.PI * 2 * (c2 - o2);
+          rz += bump(t, 0.05, 0.5) * 0.45 - bump(t, 0.5, 0.76) * 0.35; py += bump(t, 0.05, 0.76) * 0.03;
+          const look = seg(t, 0.74, 0.84) * (1 - seg(t, 0.93, 1));
+          ry += look * 0.8; rz -= look * 0.5; rx += look * 0.3;
+        } else {
+          // Turn the blade toward you, flip it over, put it back
+          const look = seg(t, 0.0, 0.2) * (1 - seg(t, 0.82, 1));
+          ry += look * 0.85; rz -= look * 0.55; rx += look * 0.35; px -= look * 0.06; py += look * 0.04;
+          spin += Math.PI * seg(t, 0.4, 0.6) + Math.PI * seg(t, 0.75, 0.95);
+        }
+      }
+      // Attacks
+      if (s.alt) {
+        const t = s.swing / 0.75;
+        if (t < 1) {
+          const w = bump(t, 0, 0.5), th = bump(t, 0.3, 1), pf = type === 'karambit' ? 0.25 : 1;
+          pz += 0.04 * w - 0.11 * th; rx += (0.35 * w - 0.55 * th) * pf; py += 0.02 * w + 0.02 * th; ry -= 0.4 * th; px -= 0.05 * th;
+          if (type === 'karambit') rz += 0.35 * th - 0.2 * w;
+        }
+      } else {
+        const t = s.swing / 0.42;
+        if (t < 1) {
+          const dir = s.n % 2 ? -1 : 1, a = bump(t, 0, 1), sw = 0.75 - 1.6 * ease(t);
+          ry += dir * sw * a; rz -= dir * 0.55 * a; rx -= (type === 'karambit' ? 0.06 : 0.25) * a; px -= dir * 0.05 * a; pz -= 0.05 * a;
+          if (type === 'karambit') spin -= 0.6 * a;
+        }
+      }
+      // Offsets are in screen space and turn around the fist (the view model's origin)
+      _kq.setFromEuler(_ke.set(rx, ry, rz)); vm.quaternion.premultiply(_kq); vm.position.x += px; vm.position.y += py; vm.position.z += pz;
+      if (P.spin) { if (type === 'karambit') P.spin.rotation.x = spin; else P.spin.rotation.z = spin; }
+      if (P.blade) P.blade.rotation.x = bl;
+      if (P.hB) P.hB.rotation.x = hb;
+    }
+
     // ── Hands ──
     // The WebXR "generic-hand" (immersive-web/webxr-input-profiles, W3C Software License), rigged with 25 joints.
     // Each grip pose is set on the bones once, then baked into a plain mesh, so the game never skins at run time.
@@ -367,6 +543,7 @@
     }
 
     function gun(id, skin) {
+      if (id === 'knife' && skin !== undefined) return buildKnife(skin && skin.knife || 'bayonet', skin && skin.pat && skin.pat !== 'none' ? skin : null);
       const rg = realGun(id, skin); if (rg) return rg;
       const L = LOOK[id] || LOOK.glock, g = new THREE.Group();
       let muzzle = -0.2, gripL = [0, -0.02, -0.12];
@@ -472,7 +649,7 @@
     function holds(id, kind, g) {
       const R = REAL[id], gl = g.userData.gripL, a = R ? R.angle : 15, H = HOLD;
       const right = { pose: H.shoot.pose, p: H.shoot.dp, r: [90 - a + H.shoot.r[0], H.shoot.r[1], H.shoot.r[2]], elbow: H.shoot.elbow };
-      if (kind === 'knife') return [{ ...H.knife, p: H.knife.dp }];
+      if (kind === 'knife') { const kd = g.userData.knife ? g.userData.knife.def : KNIFE_DEFS.bayonet; return [{ pose: 'grip', p: [0, 0, 0], r: kd.hold, elbow: kd.elbow.map(v => v * 1.7) }]; }
       if (kind === 'zeus') return [{ ...right, r: [75, 4, 8] }];
       if (kind === 'nade' || kind === 'bottle') return [{ ...H.nade, p: H.nade.dp }];
       if (kind === 'bomb') return [
@@ -509,13 +686,21 @@
     }
     // First-person arms holding a gun (in the view-model scene)
     function viewModel(id, team, skin) {
-      const root = new THREE.Group(), g = gun(id, skin), sleeve = team === 'T' ? 0x8f7550 : 0x2f4866, glove = team === 'T' ? 0x3b3026 : 0x1e2630;
+      const isKnife = (LOOK[id] || {}).kind === 'knife';
+      const root = new THREE.Group(), g = gun(id, isKnife ? skin || null : skin), sleeve = team === 'T' ? 0x8f7550 : 0x2f4866, glove = team === 'T' ? 0x3b3026 : 0x1e2630;
       root.add(g);
       const k = (LOOK[id] || {}).kind;
       root.userData.muzzle = g.userData.muzzle;
       root.userData.kind = k;
       if (HAND.ready) {
         const gm = mat(team === 'T' ? 0x5b4330 : 0x55606e), sm = mat(sleeve, { side: THREE.DoubleSide });
+        if (isKnife) {
+          // Knife: hand, sleeve and knife move together on an arm the knife animations turn
+          const arm = new THREE.Group(); root.remove(g); arm.add(g); root.add(arm);
+          for (const h of holds(id, k, g)) placeHand(arm, h, gm, sm);
+          root.userData.arm = arm; root.userData.knife = g.userData.knife; root.userData.view = g.userData.knife.def.view;
+          return root;
+        }
         for (const h of holds(id, k, g)) placeHand(root, h, gm, sm);
         return root;
       }
@@ -583,7 +768,7 @@
       s.gun = id ? gun(id) : null; s.gunId = id;
       if (s.gun) s.hands.add(s.gun);
     }
-    return { gun, viewModel, soldier, setSoldierGun, mat, loadHands, hands: HAND };
+    return { gun, viewModel, soldier, setSoldierGun, mat, loadHands, hands: HAND, knifeAnim, knives: KNIFE_DEFS };
   }
 
   // ══════════════ Effects ══════════════
