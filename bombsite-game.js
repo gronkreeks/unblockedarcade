@@ -42,9 +42,9 @@
   const WD = {
     knife: { id: 'knife', name: 'Knife', slot: 3, look: 'knife', price: 0, kill: 1500, melee: true, dmg: 40, alt: 65, range: 1.9, speed: 6.35, draw: 0.3 },
     zeus: { id: 'zeus', name: 'Zap-27', slot: 3, look: 'zeus', price: 200, kill: 100, zeus: true, dmg: 500, pen: 1, rf: 1, rpm: 60, mag: 1, reserve: 0, range: 3.6, speed: 6.1, spread: 0.2, move: 0.5, up: 0, side: 0, fi: 0, snd: 'zeus', draw: 0.5 },
-    glock: { id: 'glock', name: 'P-18', slot: 2, team: 'T', look: 'glock', price: 200, kill: 300, dmg: 30, pen: 0.47, rf: 0.85, rpm: 400, mag: 20, reserve: 120, reload: 2.2, speed: 6.1, spread: 0.3, move: 1.8, up: 0.9, side: 0.25, fi: 0.15, recover: 3.2, snd: 'pistol', draw: 0.5 },
-    usp: { id: 'usp', name: 'K-45', slot: 2, team: 'CT', look: 'usp', price: 200, kill: 300, dmg: 35, pen: 0.505, rf: 0.91, rpm: 352, mag: 12, reserve: 24, reload: 2.2, speed: 6.1, spread: 0.2, move: 1.6, up: 1.2, side: 0.25, fi: 0.18, recover: 3.2, snd: 'pistol', draw: 0.5 },
-    deagle: { id: 'deagle', name: 'Viper .50', slot: 2, look: 'deagle', price: 700, kill: 300, dmg: 63, pen: 0.93, rf: 0.81, rpm: 267, mag: 7, reserve: 35, reload: 2.2, speed: 5.9, spread: 0.25, move: 3.8, up: 3.6, side: 0.7, fi: 0.7, recover: 2.4, snd: 'deagle', draw: 0.6 },
+    glock: { id: 'glock', name: 'P-18', slot: 2, team: 'T', look: 'glock', price: 200, kill: 300, dmg: 30, pen: 0.47, rf: 0.85, rpm: 400, mag: 20, reserve: 120, reload: 2.2, speed: 6.1, spread: 0.3, move: 1.8, up: 0.9, side: 0.25, fi: 0.15, recover: 9, snd: 'pistol', draw: 0.5 },
+    usp: { id: 'usp', name: 'K-45', slot: 2, team: 'CT', look: 'usp', price: 200, kill: 300, dmg: 35, pen: 0.505, rf: 0.91, rpm: 352, mag: 12, reserve: 24, reload: 2.2, speed: 6.1, spread: 0.2, move: 1.6, up: 1.2, side: 0.25, fi: 0.18, recover: 9, snd: 'pistol', draw: 0.5 },
+    deagle: { id: 'deagle', name: 'Viper .50', slot: 2, look: 'deagle', price: 700, kill: 300, dmg: 63, pen: 0.93, rf: 0.81, rpm: 267, mag: 7, reserve: 35, reload: 2.2, speed: 5.9, spread: 0.25, move: 3.8, up: 3.6, side: 0.7, fi: 0.7, recover: 6, snd: 'deagle', draw: 0.6 },
     smg: { id: 'smg', name: 'Hornet', slot: 1, look: 'smg', cat: 'smg', price: 1250, kill: 600, dmg: 26, pen: 0.6, rf: 0.87, rpm: 857, auto: true, mag: 30, reserve: 120, reload: 2.1, speed: 6.1, spread: 1.0, move: 1.8, up: 0.5, side: 0.45, fi: 0.1, recover: 15, snd: 'smg', draw: 0.6 },
     shotgun: { id: 'shotgun', name: 'Brawler', slot: 1, look: 'shotgun', cat: 'heavy', price: 1050, kill: 900, dmg: 26, pellets: 9, pen: 0.5, rf: 0.45, rpm: 68, mag: 8, reserve: 32, shell: 0.5, speed: 5.9, spread: 3.4, move: 1.2, up: 4, side: 0.5, fi: 0, recover: 6, snd: 'shotgun', draw: 0.7 },
     galil: { id: 'galil', name: 'Scrapper', slot: 1, team: 'T', look: 'galil', cat: 'rifle', price: 1800, kill: 300, dmg: 30, pen: 0.775, rf: 0.98, rpm: 666, auto: true, mag: 35, reserve: 90, reload: 3.0, speed: 5.7, spread: 0.65, move: 5.5, up: 0.72, side: 0.7, fi: 0.14, recover: 12, snd: 'rifle', draw: 0.75 },
@@ -329,10 +329,13 @@
     e.nextFire = T + 60 / d.rpm;
     const sp = spreadOf(e, w) * DEG, [ry, rp] = recoil(d, e.recoilIdx);
     const comp = e.b ? 1 - e.b.prof.spray : 1;
+    // Your bullets go exactly where your screen centre (the crosshair) points: the recoil you can see, plus the jolt
+    // from being hit. Nothing moves them that the screen doesn't show.
+    const aimY = e.isPlayer ? e.yaw + e.punchY + e.kickY : e.yaw + ry * comp, aimP = e.isPlayer ? e.pitch + e.punchP + e.kickP : e.pitch + rp * comp;
     const eye = eyePos(e), m = muzzleWorld(e), ends = [];
     for (let i = 0; i < (d.pellets || 1); i++) {
       const a = Math.random() * TAU, r = sp * Math.sqrt(Math.random());
-      ends.push(fireBullet(e, eye, fwd(e.yaw + ry * comp + Math.cos(a) * r, e.pitch + rp * comp + Math.sin(a) * r), d, m, i < 2));
+      ends.push(fireBullet(e, eye, fwd(aimY + Math.cos(a) * r, aimP + Math.sin(a) * r), d, m, i < 2));
     }
     emit(['sh', e.id, d.snd, ends]);
     if (NET.client && e.isPlayer) netAct(['f', d.id, 0, netHits.splice(0), ends]);
@@ -3134,7 +3137,7 @@
     updateReload(e);
     const w = cur(e);
     if (w && w.def.rpm && T - e.lastShot > 60 / w.def.rpm * 1.15) e.recoilIdx = Math.max(0, e.recoilIdx - dt * (w.def.recover || 10));
-    if (w && w.def.rpm) { const [ry, rp] = recoil(w.def, e.recoilIdx); const k = Math.min(1, dt * 18); e.punchP += (rp * 0.5 - e.punchP) * k; e.punchY += (ry * 0.5 - e.punchY) * k; }
+    if (w && w.def.rpm) { const [ry, rp] = recoil(w.def, e.recoilIdx); const k = Math.min(1, dt * 28); e.punchP += (rp - e.punchP) * k; e.punchY += (ry - e.punchY) * k; }
     else { e.punchP *= Math.exp(-dt * 10); e.punchY *= Math.exp(-dt * 10); }
     e.kickP *= Math.exp(-dt * 9); e.kickY *= Math.exp(-dt * 9);
   }
