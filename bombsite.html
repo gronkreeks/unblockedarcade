@@ -79,6 +79,17 @@
     .tg.t { background: var(--t); color: #2a1d12; } .tg.ct { background: var(--ct); color: #0e1e30; }
     .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 0.45rem; background: #888; vertical-align: middle; }
     .dot.on { background: #4ade80; } .dot.wait { background: #f5c518; } .dot.off { background: #ff6b6b; }
+    .xhgrid { display: grid; grid-template-columns: 150px 1fr; gap: 1rem; align-items: start; }
+    @media (max-width: 620px) { .xhgrid { grid-template-columns: 1fr; } }
+    #xhPrevBox { position: relative; height: 150px; border-radius: 12px; overflow: hidden; background: linear-gradient(180deg, #8fb2c9 0%, #c9b48a 52%, #7a6346 53%, #5d4a33 100%); }
+    .swatches { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; margin-top: 0.55rem; }
+    .swatches button { width: 26px; height: 26px; border-radius: 8px; border: 2px solid rgba(255,255,255,0.25); background: var(--sw); cursor: pointer; }
+    .swatches button.on { border-color: #fff; box-shadow: 0 0 0 2px rgba(0,0,0,0.5); }
+    .swatches .custom { display: inline-flex; align-items: center; gap: 0.3rem; font-size: 0.75rem; font-weight: 900; color: rgba(255,255,255,0.8); cursor: pointer; margin-left: 0.2rem; }
+    .swatches input[type=color] { width: 30px; height: 26px; border: none; padding: 0; background: none; cursor: pointer; }
+    .sliders { display: grid; grid-template-columns: 1fr 1fr; gap: 0.3rem 0.9rem; margin-top: 0.55rem; }
+    .sliders label { font-size: 0.75rem; font-weight: 800; color: rgba(255,255,255,0.75); }
+    .sliders b { color: #fff; }
     .hint.err { color: #ff9a8a; }
     .hint.err:empty { display: none; }
 
@@ -112,10 +123,19 @@
     #radio { position: absolute; left: 16px; top: 290px; width: 330px; display: flex; flex-direction: column; gap: 3px; font-weight: 700; font-size: 0.82rem; }
     #radio div { background: rgba(0,0,0,0.4); padding: 2px 8px; border-radius: 6px; }
     #radio b { color: #8ff0b8; }
-    #xh { position: absolute; left: 50%; top: 50%; --g: 4px; }
-    #xh i { position: absolute; background: #6dff8f; box-shadow: 0 0 0 1px rgba(0,0,0,0.6); }
-    #xh .xt, #xh .xb { width: 2px; height: 8px; left: -1px; } #xh .xl, #xh .xr { height: 2px; width: 8px; top: -1px; }
-    #xh .xt { bottom: var(--g); } #xh .xb { top: var(--g); } #xh .xl { right: var(--g); } #xh .xr { left: var(--g); }
+    /* Crosshair: one markup for the HUD and the settings preview. JS sets --g gap, --l length, --w thickness,
+       --h half thickness, --c colour, --ol outline width, --a opacity; the class picks the style. */
+    .xh { position: absolute; left: 50%; top: 50%; --g: 4px; --l: 8px; --w: 2px; --h: 1px; --c: #6dff8f; --ol: 1px; --a: 1; opacity: var(--a); }
+    .xh i { position: absolute; background: var(--c); box-shadow: 0 0 0 var(--ol) rgba(0,0,0,0.7); }
+    .xh .xt, .xh .xb { width: var(--w); height: var(--l); left: calc(0px - var(--h)); } .xh .xl, .xh .xr { height: var(--w); width: var(--l); top: calc(0px - var(--h)); }
+    .xh .xt { bottom: var(--g); } .xh .xb { top: var(--g); } .xh .xl { right: var(--g); } .xh .xr { left: var(--g); }
+    .xh .xd { width: var(--w); height: var(--w); left: calc(0px - var(--h)); top: calc(0px - var(--h)); display: none; }
+    .xh .xc { display: none; background: none; border-radius: 50%; border: var(--w) solid var(--c);
+      width: calc(var(--g) * 2 + var(--w) * 2); height: calc(var(--g) * 2 + var(--w) * 2); left: calc(0px - var(--g) - var(--w)); top: calc(0px - var(--g) - var(--w));
+      box-shadow: 0 0 0 var(--ol) rgba(0,0,0,0.7), inset 0 0 0 var(--ol) rgba(0,0,0,0.7); }
+    .xh.s-dot .xd, .xh.s-classicdot .xd, .xh.s-circle .xd { display: block; }
+    .xh.s-dot .xt, .xh.s-dot .xb, .xh.s-dot .xl, .xh.s-dot .xr, .xh.s-circle .xt, .xh.s-circle .xb, .xh.s-circle .xl, .xh.s-circle .xr, .xh.s-t .xt { display: none; }
+    .xh.s-circle .xc { display: block; }
     #msg { position: absolute; left: 50%; top: 22%; transform: translateX(-50%); text-align: center; opacity: 0; transition: opacity 0.3s; }
     #msg.show { opacity: 1; }
     #msg div { font-weight: 900; font-size: clamp(1.4rem, 3.2vw, 2.2rem); letter-spacing: 1px; padding: 0.3rem 1.2rem; border-radius: 12px; background: rgba(0,0,0,0.5); }
@@ -221,7 +241,7 @@
   <div id="radio"></div>
   <div id="topBar"><div class="pips" id="pipsT"></div><div class="sc t" id="scT">0</div><div id="clock">1:55</div><div class="sc ct" id="scCT">0</div><div class="pips" id="pipsCT"></div></div>
   <div id="feed"></div>
-  <div id="xh"><i class="xt"></i><i class="xb"></i><i class="xl"></i><i class="xr"></i></div>
+  <div id="xh" class="xh"><i class="xt"></i><i class="xb"></i><i class="xl"></i><i class="xr"></i><i class="xd"></i><i class="xc"></i></div>
   <div id="msg"></div>
   <div id="prog" hidden><div id="progFill"></div><span id="progTxt"></span></div>
   <div id="hint"></div>
@@ -336,6 +356,31 @@
       </div>
     </div>
 
+    <div class="card" id="xhCard">
+      <div class="lbl">Crosshair</div>
+      <div class="xhgrid">
+        <div id="xhPrevBox"><div id="xhPrev" class="xh"><i class="xt"></i><i class="xb"></i><i class="xl"></i><i class="xr"></i><i class="xd"></i><i class="xc"></i></div></div>
+        <div>
+          <div class="seg" id="xhStyle"><button type="button" data-v="classic">Classic</button><button type="button" data-v="classicdot">Classic + dot</button><button type="button" data-v="t">T</button><button type="button" data-v="dot">Dot</button><button type="button" data-v="circle">Circle</button></div>
+          <div class="swatches" id="xhColors">
+            <button type="button" data-v="#6dff8f" style="--sw:#6dff8f" aria-label="Green"></button><button type="button" data-v="#ffee32" style="--sw:#ffee32" aria-label="Yellow"></button>
+            <button type="button" data-v="#3ef0ff" style="--sw:#3ef0ff" aria-label="Cyan"></button><button type="button" data-v="#ff3b3b" style="--sw:#ff3b3b" aria-label="Red"></button>
+            <button type="button" data-v="#ff5ce1" style="--sw:#ff5ce1" aria-label="Pink"></button><button type="button" data-v="#ffffff" style="--sw:#ffffff" aria-label="White"></button>
+            <label class="custom" title="Any colour"><input type="color" id="xhColor" value="#6dff8f">Custom</label>
+          </div>
+          <div class="sliders">
+            <label>Length <b id="xhLenV"></b><input type="range" id="xhLen" min="1" max="20" step="1"></label>
+            <label>Thickness <b id="xhThickV"></b><input type="range" id="xhThick" min="1" max="6" step="1"></label>
+            <label>Gap <b id="xhGapV"></b><input type="range" id="xhGap" min="0" max="16" step="1"></label>
+            <label>Opacity <b id="xhAlphaV"></b><input type="range" id="xhAlpha" min="0.3" max="1" step="0.05"></label>
+          </div>
+          <div class="seg" style="margin-top:0.5rem">
+            <button type="button" id="xhOutline">Outline</button><button type="button" id="xhDyn">Moves with spread</button><button type="button" id="xhReset">Reset</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <div class="grid2">
       <div class="card">
         <div class="lbl">Controls</div>
@@ -393,10 +438,12 @@
 <div class="over" id="clickBox" hidden><div class="box"><h2 style="font-size:1.3rem">Click to keep playing</h2></div></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
 <script src="ranked.js?v=9"></script>
 <script src="net.js?v=1"></script>
 <script src="bombsite-world.js?v=2"></script>
-<script src="bombsite-fx.js?v=3"></script>
-<script src="bombsite-game.js?v=9"></script>
+<script src="bombsite-guns.js?v=1"></script>
+<script src="bombsite-fx.js?v=5"></script>
+<script src="bombsite-game.js?v=10"></script>
 </body>
 </html>

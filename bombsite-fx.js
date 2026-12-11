@@ -154,7 +154,137 @@
       smoke: { kind: 'nade', body: 0x7a8794, band: 0xd0d6dc, tall: true }, molotov: { kind: 'bottle', body: 0x9b5a1c }, incendiary: { kind: 'nade', body: 0x9a4a2a, band: 0xffb14a, tall: true },
       decoy: { kind: 'nade', body: 0x6b5a45, band: 0xc0a070 }, bomb: { kind: 'bomb' },
     };
+    // ── Real gun meshes ──
+    // Quaternius "Ultimate Gun Pack" (CC0), baked into bombsite-guns.js by bombsite/obj2js.py. The models face +x with y up.
+    // len: length in metres · grip: [x, y] of the shooting hand in model units · fore: [x, y] of the support hand (null = pistol hold) ·
+    // angle: how far the grip leans back (degrees) · lift: brightens the pack's dark colours · tint: colour swaps
+    const REAL = {
+      glock: { len: 0.2, grip: [-0.03, -0.13], fore: null, angle: 12 },
+      usp: { len: 0.25, grip: [-0.03, -0.12], fore: null, angle: 12 },
+      deagle: { len: 0.27, grip: [0.03, 0.2], fore: null, angle: 14, tint: { 0x414241: 0xa9aeb5, 0x555659: 0x8a8f96 } },
+      smg: { len: 0.55, grip: [0.0, 0.05], fore: [1.45, 0.6], angle: 20 },
+      shotgun: { len: 1.0, grip: [0.15, -0.25], fore: [1.86, 0.1], angle: 40 },
+      galil: { len: 0.95, grip: [-0.15, -0.28], fore: [2.05, 0.55], angle: 18 },
+      famas: { len: 0.75, grip: [0.0, -0.1], fore: [1.96, 0.3], angle: 12, vgrip: true },
+      ak: { len: 0.92, grip: [-0.15, -0.28], fore: [2.05, 0.55], angle: 18 },
+      m4: { len: 0.88, grip: [-0.15, -0.28], fore: [1.92, 0.65], angle: 18 },
+      scout: { len: 1.05, grip: [-0.2, -0.15], fore: [1.78, 0.05], angle: 40 },
+      awp: { len: 1.2, grip: [-0.1, -0.22], fore: [1.82, 0.25], angle: 30 },
+      knife: { len: 0.29, grip: [0.0, -0.02], fore: null, angle: 0, knife: true },
+    };
+    const realMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+    const realCache = new Map();
+    function realGeometry(id) {
+      if (realCache.has(id)) return realCache.get(id);
+      const d = window.BOMBSITE_GUNS && window.BOMBSITE_GUNS[id], R = REAL[id];
+      if (!d || !R) { realCache.set(id, null); return null; }
+      const raw = atob(d.p), bytes = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+      const q = new Int16Array(bytes.buffer), b = d.b, n = q.length, pos = new Float32Array(n);
+      const s = R.len / (b[3] - b[0]), gx = R.grip[0], gy = R.grip[1];
+      // model (x forward, y up, z side) -> gun space (-z forward, y up, x side), grip at the origin
+      let muzY = 0, muzN = 0;
+      for (let i = 0; i < n; i += 3) {
+        const mx = b[0] + (q[i] + 32767) / 65534 * (b[3] - b[0]), my = b[1] + (q[i + 1] + 32767) / 65534 * (b[4] - b[1]), mz = b[2] + (q[i + 2] + 32767) / 65534 * (b[5] - b[2]);
+        pos[i] = mz * s; pos[i + 1] = (my - gy) * s; pos[i + 2] = -(mx - gx) * s;
+        if (mx > b[3] - (b[3] - b[0]) * 0.015) { muzY += pos[i + 1]; muzN++; }
+      }
+      const m = atob(d.m), col = new Float32Array(n), c = new THREE.Color(), lift = R.lift || 1.6;
+      const cols = d.c.map(h => { c.setHex(R.tint && R.tint[h] !== undefined ? R.tint[h] : h); return [Math.min(1, c.r * lift + 0.035), Math.min(1, c.g * lift + 0.035), Math.min(1, c.b * lift + 0.035)]; });
+      for (let t = 0; t < m.length; t++) { const cc = cols[m.charCodeAt(t)]; for (let k = 0; k < 3; k++) col.set(cc, t * 9 + k * 3); }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      geo.computeVertexNormals();
+      const out = {
+        geo, muzzle: new THREE.Vector3(0, muzN ? muzY / muzN : 0, -(b[3] - gx) * s),
+        fore: R.fore ? [0, (R.fore[1] - gy) * s, -(R.fore[0] - gx) * s] : null,
+      };
+      realCache.set(id, out); return out;
+    }
+    function realGun(id) {
+      const r = realGeometry(id); if (!r) return null;
+      const g = new THREE.Group(), m = new THREE.Mesh(r.geo, realMat);
+      g.add(m);
+      g.userData.muzzle = r.muzzle.clone(); g.userData.gripL = r.fore; g.userData.real = id;
+      return g;
+    }
+
+    // ── Hands ──
+    // The WebXR "generic-hand" (immersive-web/webxr-input-profiles, W3C Software License), rigged with 25 joints.
+    // Each grip pose is set on the bones once, then baked into a plain mesh, so the game never skins at run time.
+    // Hand space at rest: wrist at +y, fingers toward -y, palm facing -x, index -> pinky along +z.
+    const HAND = { ready: false, root: null, mesh: null, bones: null, rest: null, cache: new Map(), onReady: [] };
+    function loadHands(url) {
+      if (!THREE.GLTFLoader || HAND.root) return;
+      HAND.root = true;
+      new THREE.GLTFLoader().load(url, g => {
+        let sk = null; g.scene.traverse(o => { if (o.isSkinnedMesh) sk = o; });
+        if (!sk) return;
+        HAND.root = g.scene; HAND.mesh = sk; HAND.bones = {};
+        for (const bn of sk.skeleton.bones) HAND.bones[bn.name] = bn;
+        HAND.rest = sk.skeleton.bones.map(bn => ({ q: bn.quaternion.clone(), p: bn.position.clone() }));
+        HAND.ready = true;
+        for (const f of HAND.onReady) f();
+      }, undefined, () => { HAND.root = null; });
+    }
+    // The joints are not chained (each hangs straight off the armature, as WebXR drives them one by one), so bending a
+    // joint turns it and every joint after it on that finger around the joint's own position.
+    const _rq = new THREE.Quaternion(), _ax = new THREE.Vector3(), _o = new THREE.Vector3();
+    function bend(chain, from, ax, ay, az, angle) {
+      if (!angle) return;
+      _rq.setFromAxisAngle(_ax.set(ax, ay, az).normalize(), angle);
+      const piv = HAND.bones[chain[from]]; if (!piv) return;
+      _o.copy(piv.position);
+      for (let k = from; k < chain.length; k++) {
+        const bn = HAND.bones[chain[k]]; if (!bn) continue;
+        bn.position.sub(_o).applyQuaternion(_rq).add(_o);
+        bn.quaternion.premultiply(_rq);
+      }
+    }
+    const FINGERS = ['index-finger', 'middle-finger', 'ring-finger', 'pinky-finger'];
+    const SEGS = ['phalanx-proximal', 'phalanx-intermediate', 'phalanx-distal'];
+    const chainOf = f => [f + '-metacarpal', f + '-phalanx-proximal', f + '-phalanx-intermediate', f + '-phalanx-distal', f + '-tip'];
+    const THUMB = ['thumb-metacarpal', 'thumb-phalanx-proximal', 'thumb-phalanx-distal', 'thumb-tip'];
+    // pose.f = curl of [index, middle, ring, pinky], each [proximal, intermediate, distal] in radians;
+    // pose.t = thumb [swing across the palm, curl at the base, curl at the tip];
+    // pose.c = centre of the closed hand in hand space (measured from the posed middle finger), where the grip passes through
+    const POSES = {
+      grip: { f: [[1.0, 1.25, 0.7], [1.55, 1.45, 0.75], [1.6, 1.45, 0.75], [1.65, 1.35, 0.7]], t: [1.3, 0.5, 0.5], c: [0.012, -0.02, 0.016] },
+      trigger: { f: [[0.55, 0.9, 0.5], [1.55, 1.45, 0.75], [1.6, 1.45, 0.75], [1.65, 1.35, 0.7]], t: [1.3, 0.5, 0.5], c: [0.012, -0.02, 0.016] },
+      cup: { f: [[0.9, 1.0, 0.5], [1.0, 1.05, 0.5], [1.05, 1.05, 0.5], [1.1, 1.0, 0.5]], t: [1.0, 0.3, 0.3], c: [0.0, -0.018, 0.016] },
+      fore: { f: [[0.85, 0.9, 0.45], [0.95, 0.95, 0.45], [1.0, 0.95, 0.45], [1.05, 0.9, 0.45]], t: [0.5, 0.2, 0.2], c: [-0.002, -0.016, 0.016] },
+      ball: { f: [[0.7, 0.75, 0.4], [0.75, 0.8, 0.4], [0.8, 0.8, 0.4], [0.85, 0.75, 0.4]], t: [1.0, 0.3, 0.3], c: [-0.011, -0.017, 0.016] },
+    };
+    HAND.poses = POSES;
+    function handGeometry(poseName, mirror) {
+      const key = poseName + (mirror ? 'L' : 'R');
+      if (HAND.cache.has(key)) return HAND.cache.get(key);
+      const P = POSES[poseName], sk = HAND.mesh, bones = sk.skeleton.bones;
+      bones.forEach((bn, i) => { bn.quaternion.copy(HAND.rest[i].q); bn.position.copy(HAND.rest[i].p); });
+      FINGERS.forEach((f, i) => { const ch = chainOf(f); SEGS.forEach((s, j) => bend(ch, j + 1, 0, 0, 1, -P.f[i][j])); });
+      // Thumb: swing across the palm, then curl its joints
+      bend(THUMB, 0, 0, 1, 0.3, P.t[0]);
+      bend(THUMB, 1, 0.3, 0, 1, -P.t[1]);
+      bend(THUMB, 2, 0.3, 0, 1, -P.t[2]);
+      HAND.root.updateMatrixWorld(true);
+      const src = sk.geometry, n = src.attributes.position.count, pos = new Float32Array(n * 3), v = new THREE.Vector3();
+      for (let i = 0; i < n; i++) {
+        sk.boneTransform(i, v).applyMatrix4(sk.matrixWorld);
+        pos[i * 3] = mirror ? -v.x : v.x; pos[i * 3 + 1] = v.y; pos[i * 3 + 2] = v.z;
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      const idx = Array.from(src.index.array);
+      if (mirror) for (let i = 0; i < idx.length; i += 3) { const t = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = t; }
+      geo.setIndex(idx); geo.computeVertexNormals();
+      // Where the wrist joint sits, for the sleeve
+      const w = new THREE.Vector3(); HAND.bones.wrist.getWorldPosition(w); if (mirror) w.x = -w.x;
+      const out = { geo, wrist: w };
+      HAND.cache.set(key, out); return out;
+    }
+
     function gun(id) {
+      const rg = realGun(id); if (rg) return rg;
       const L = LOOK[id] || LOOK.glock, g = new THREE.Group();
       let muzzle = -0.2, gripL = [0, -0.02, -0.12];
       const b = L.body, f = L.furn;
@@ -241,11 +371,68 @@
       g.userData.gripL = gripL;
       return g;
     }
+    // ── First-person hands on the gun ──
+    // Each hold puts the centre of the closed hand (POSES[].c) on a point in gun space:
+    // p = point, r = hand rotation (degrees, XYZ), elbow = where the sleeve runs off to.
+    const D2R = Math.PI / 180;
+    // Hold tables. Shooting hand: r = [extra tilt, yaw, roll] on top of the grip's own lean; dp nudges the fist.
+    // Support hand on a fore-grip: dp nudges it from REAL.fore, r is its rotation. Elbows are where the sleeves go.
+    const HOLD = {
+      shoot: { pose: 'trigger', r: [0, 4, 8], dp: [0, 0, 0], elbow: [0.13, -0.32, 0.48] },
+      fore: { pose: 'fore', r: [-15, -25, 95], dp: [0, 0, 0], elbow: [-0.36, -0.46, 0.1] },
+      cup: { pose: 'cup', r: [0, -4, -8], dp: [-0.012, -0.03, -0.01], elbow: [-0.2, -0.34, 0.45] },
+      knife: { pose: 'grip', r: [10, 0, 0], dp: [0, 0, 0], elbow: [0.12, -0.34, 0.42] },
+      nade: { pose: 'ball', r: [80, 0, 10], dp: [0.005, -0.02, 0.01], elbow: [0.12, -0.34, 0.42] },
+    };
+    HAND.hold = HOLD;
+    const add3 = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+    function holds(id, kind, g) {
+      const R = REAL[id], gl = g.userData.gripL, a = R ? R.angle : 15, H = HOLD;
+      const right = { pose: H.shoot.pose, p: H.shoot.dp, r: [90 - a + H.shoot.r[0], H.shoot.r[1], H.shoot.r[2]], elbow: H.shoot.elbow };
+      if (kind === 'knife') return [{ ...H.knife, p: H.knife.dp }];
+      if (kind === 'zeus') return [{ ...right, r: [75, 4, 8] }];
+      if (kind === 'nade' || kind === 'bottle') return [{ ...H.nade, p: H.nade.dp }];
+      if (kind === 'bomb') return [
+        { pose: 'fore', p: [0.07, -0.06, -0.04], r: [0, 0, 70], elbow: [0.2, -0.36, 0.42] },
+        { pose: 'fore', p: [-0.07, -0.06, -0.04], r: [0, 0, -70], elbow: [-0.2, -0.36, 0.42], mirror: true }];
+      const out = [right];
+      if (gl && R && R.vgrip) out.push({ pose: 'grip', p: gl, r: [90 - a, -4, -8], elbow: [-0.3, -0.34, gl[2] + 0.36], mirror: true });
+      else if (gl) out.push({ pose: H.fore.pose, p: add3(gl, H.fore.dp), r: H.fore.r, elbow: [H.fore.elbow[0], H.fore.elbow[1], gl[2] + H.fore.elbow[2]], mirror: true });
+      else out.push({ pose: H.cup.pose, p: H.cup.dp, r: [90 - a + H.cup.r[0], H.cup.r[1], H.cup.r[2]], elbow: H.cup.elbow, mirror: true });
+      return out;
+    }
+    const _y = new THREE.Vector3(0, 1, 0), _d = new THREE.Vector3();
+    function sleeveTo(parent, from, to, mat) {
+      _d.subVectors(to, from); const len = _d.length();
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(0.031, 0.046, len, 10, 1, true), mat);
+      m.position.copy(from).addScaledVector(_d, 0.5);
+      m.quaternion.setFromUnitVectors(_y, _d.normalize());
+      parent.add(m); return m;
+    }
+    function placeHand(root, h, gloveM, sleeveM) {
+      const hg = handGeometry(h.pose, h.mirror), m = new THREE.Mesh(hg.geo, gloveM);
+      m.rotation.set(h.r[0] * D2R, h.r[1] * D2R, h.r[2] * D2R);
+      const f = new THREE.Vector3(...POSES[h.pose].c); if (h.mirror) f.x = -f.x;
+      f.applyEuler(m.rotation);
+      m.position.set(h.p[0] - f.x, h.p[1] - f.y, h.p[2] - f.z);
+      root.add(m);
+      // Sleeve from just above the wrist out to the elbow
+      const w = hg.wrist.clone().applyEuler(m.rotation).add(m.position), el = new THREE.Vector3(...h.elbow);
+      w.addScaledVector(_d.subVectors(el, w).normalize(), 0.012);
+      sleeveTo(root, w, el, sleeveM);
+    }
     // First-person arms holding a gun (in the view-model scene)
     function viewModel(id, team) {
       const root = new THREE.Group(), g = gun(id), sleeve = team === 'T' ? 0x8f7550 : 0x2f4866, glove = team === 'T' ? 0x3b3026 : 0x1e2630;
       root.add(g);
       const k = (LOOK[id] || {}).kind;
+      root.userData.muzzle = g.userData.muzzle;
+      root.userData.kind = k;
+      if (HAND.ready) {
+        const gm = mat(team === 'T' ? 0x5a4632 : 0x333d4a), sm = mat(sleeve, { side: THREE.DoubleSide });
+        for (const h of holds(id, k, g)) placeHand(root, h, gm, sm);
+        return root;
+      }
       // Right hand on the grip, forearm running back and down out of view
       if (k === 'nade' || k === 'bottle' || k === 'bomb') {
         B(root, 0.07, 0.07, 0.08, glove, 0.0, -0.04, 0.02);
@@ -310,7 +497,7 @@
       s.gun = id ? gun(id) : null; s.gunId = id;
       if (s.gun) s.hands.add(s.gun);
     }
-    return { gun, viewModel, soldier, setSoldierGun, mat };
+    return { gun, viewModel, soldier, setSoldierGun, mat, loadHands, hands: HAND };
   }
 
   // ══════════════ Effects ══════════════

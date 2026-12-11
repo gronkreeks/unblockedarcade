@@ -77,7 +77,8 @@
     const n = Math.min(i, 9);
     const p = d.up * (n - n * n / 22) + (i > 9 ? d.up * 0.35 * Math.sin(i * 0.8) : 0);
     const y = i < 3 ? d.side * 0.2 * i * (Math.sin(d.seed) > 0 ? 1 : -1) : d.side * 2.2 * Math.sin((i - 3) * 0.42 + d.seed);
-    return [y * DEG, p * DEG];
+    // Sprays stay tight: half the sideways wander and less climb than the table's numbers
+    return [y * 0.5 * DEG, p * 0.7 * DEG];
   }
 
   // Bot skill. Ranked blends easy / normal / hard for each rank (ranked.js blendLevels); Champion goes past hard.
@@ -100,6 +101,33 @@
     side: store.get('side', 'random'), diff: store.get('diff', 'normal'), quality: store.get('quality', 'high'),
     sens: clamp(parseFloat(store.get('sens', '1')) || 1, 0.1, 4), sound: store.get('sound', '1') === '1', speedo: store.get('speedo', '0') === '1',
   };
+  // Crosshair look, saved as JSON. gap is in pixels; dyn adds the gun's current spread on top.
+  const XH_DEFAULT = { style: 'classic', color: '#6dff8f', len: 6, thick: 2, gap: 3, alpha: 1, outline: true, dyn: true };
+  const XH_STYLES = ['classic', 'classicdot', 't', 'dot', 'circle'];
+  function readXh() {
+    let v = {}; try { v = JSON.parse(store.get('xh', '{}')) || {}; } catch (e) { }
+    const n = (x, lo, hi, d) => { x = Number(x); return isFinite(x) ? clamp(x, lo, hi) : d; };
+    return {
+      style: XH_STYLES.includes(v.style) ? v.style : XH_DEFAULT.style,
+      color: /^#[0-9a-f]{6}$/i.test(v.color) ? v.color : XH_DEFAULT.color,
+      len: n(v.len, 1, 20, XH_DEFAULT.len), thick: n(v.thick, 1, 6, XH_DEFAULT.thick), gap: n(v.gap, 0, 16, XH_DEFAULT.gap),
+      alpha: n(v.alpha, 0.3, 1, XH_DEFAULT.alpha), outline: v.outline !== undefined ? !!v.outline : XH_DEFAULT.outline, dyn: v.dyn !== undefined ? !!v.dyn : XH_DEFAULT.dyn,
+    };
+  }
+  settings.xh = readXh();
+  // Draws a crosshair element (the HUD one or the menu preview). extra = pixels of spread to open the gap by.
+  function styleXh(el, extra) {
+    const x = settings.xh, s = el.style;
+    if (el._style !== x.style) { el.className = 'xh s-' + x.style; el._style = x.style; }
+    const g = Math.round(Math.min(60, x.gap + (x.dyn ? extra : 0)));
+    if (el._g !== g) { s.setProperty('--g', g + 'px'); el._g = g; }
+    const key = x.color + x.len + '/' + x.thick + '/' + x.alpha + x.outline;
+    if (el._k !== key) {
+      el._k = key;
+      s.setProperty('--c', x.color); s.setProperty('--l', x.len + 'px'); s.setProperty('--w', x.thick + 'px');
+      s.setProperty('--h', Math.floor(x.thick / 2) + 'px'); s.setProperty('--ol', x.outline ? '1px' : '0px'); s.setProperty('--a', x.alpha);
+    }
+  }
   const cv = $('cv');
   const renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: settings.quality !== 'low', powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, settings.quality === 'low' ? 0.85 : 1.5));
@@ -116,6 +144,9 @@
   renderer.shadowMap.needsUpdate = true;
   const audio = FXL.createAudio(); audio.setOn(settings.sound);
   const models = FXL.createModels(THREE);
+  // Real hands (bombsite/hand.glb) arrive a moment after start; rebuild the first-person view model when they do
+  models.hands.onReady.push(() => { vmKey = ''; });
+  models.loadHands('bombsite/hand.glb');
   const fx = FXL.createEffects(THREE, scene);
   function resize() {
     const w = innerWidth, h = innerHeight;
@@ -219,13 +250,16 @@
       const n = Math.min(w.def.mag - w.ammo, w.reserve); w.ammo += n; w.reserve -= n; e.reloadUntil = 0;
     }
   }
+  // Accuracy tuning: every gun is far tighter than the table above says (standing, running, jumping and spraying).
+  // Shotgun pellets keep more of their cone so the Brawler still works like a shotgun. Same for players and bots.
+  const SPREAD_K = { base: 0.2, move: 0.25, air: 0.3, spray: 0.25, pellets: 0.6 };
   function spreadOf(e, w) {
-    const d = w.def;
-    let s = d.scope ? (e.scope && T - e.scopeT > 0.16 ? d.scoped : d.spread) : d.spread;
+    const d = w.def, K = SPREAD_K;
+    let s = (d.scope ? (e.scope && T - e.scopeT > 0.16 ? d.scoped : d.spread) : d.spread) * (d.pellets ? K.pellets : K.base);
     const sp = hSpeed(e) / 6.35;
-    s += d.move * Math.max(0, sp - 0.2) / 0.8;
-    if (!e.onGround) s += d.jumpAcc && Math.abs(e.vel.y) < 1.5 ? 0.15 : (d.cat === 'sniper' ? 9 : 4 + d.move * 0.6);
-    s += (d.fi || 0) * Math.min(e.recoilIdx, 6);
+    s += d.move * Math.max(0, sp - 0.2) / 0.8 * K.move;
+    if (!e.onGround) s += (d.jumpAcc && Math.abs(e.vel.y) < 1.5 ? 0.15 : (d.cat === 'sniper' ? 9 : 4 + d.move * 0.6)) * K.air;
+    s += (d.fi || 0) * Math.min(e.recoilIdx, 6) * K.spray;
     if (e.crouch > 0.8 && e.onGround) s *= 0.78;
     return s;
   }
@@ -1681,6 +1715,8 @@
     if (k === 'nade' || k === 'bottle') { px = 0.2; py = -0.24; pz = -0.45; }
     if (k === 'bomb') { px = 0.12; py = -0.27; pz = -0.5; }
     if (k === 'pistol' || k === 'deagle' || k === 'zeus') { px = 0.19; py = -0.2; pz = -0.56; ry = 0.08; }
+    // Long guns sit low and turned in, so the stock runs off the bottom right like it's at your shoulder
+    if (k === 'rifle' || k === 'bullpup' || k === 'smg' || k === 'shotgun' || k === 'sniper') { px = 0.21; py = -0.33; pz = -0.58; ry = 0.18; }
     px += Math.cos(vmState.bob) * 0.012 * bobA + vmState.swayX; py += -Math.abs(Math.sin(vmState.bob)) * 0.012 * bobA + vmState.swayY;
     pz += vmState.kick * 0.05; rx += vmState.kick * 0.1;
     py -= e.crouch * 0.01;
@@ -1923,10 +1959,7 @@
     const xh = $('xh');
     const hideXh = !e.alive || camMode !== 'fp' || (w && w.def.cat === 'sniper') || (w && w.def.id === 'bomb');
     xh.hidden = hideXh;
-    if (!hideXh && w && w.def.mag) {
-      const gap = 3 + spreadOf(e, w) * 9;
-      xh.style.setProperty('--g', Math.min(60, gap).toFixed(1) + 'px');
-    } else xh.style.setProperty('--g', '4px');
+    if (!hideXh) styleXh(xh, w && w.def.mag ? spreadOf(e, w) * 12 : 0);
     $('scopeOv').hidden = !(camMode === 'fp' && e.alive && w && w.def.scope && e.scope);
     // Hints and progress
     let hint = '';
@@ -2954,6 +2987,27 @@
     settings[k] = b.dataset.v; store.set(k, b.dataset.v); renderSettings();
   });
   $('sensIn').oninput = () => { settings.sens = clamp(parseFloat($('sensIn').value) || 1, 0.1, 4); store.set('sens', settings.sens); renderSettings(); };
+  // Crosshair card
+  function renderXh() {
+    const x = settings.xh;
+    for (const b of $('xhStyle').children) b.classList.toggle('on', b.dataset.v === x.style);
+    for (const b of $('xhColors').querySelectorAll('button')) b.classList.toggle('on', b.dataset.v === x.color);
+    $('xhColor').value = x.color;
+    for (const [id, k, f] of [['xhLen', 'len', v => v + ' px'], ['xhThick', 'thick', v => v + ' px'], ['xhGap', 'gap', v => v + ' px'], ['xhAlpha', 'alpha', v => Math.round(v * 100) + '%']]) {
+      $(id).value = x[k]; setText($(id + 'V'), f(x[k]));
+    }
+    $('xhOutline').classList.toggle('on', x.outline); $('xhDyn').classList.toggle('on', x.dyn);
+    styleXh($('xhPrev'), 0);
+  }
+  function setXh(patch) { Object.assign(settings.xh, patch); store.set('xh', JSON.stringify(settings.xh)); settings.xh = readXh(); renderXh(); }
+  $('xhStyle').onclick = ev => { const b = ev.target.closest('button'); if (b) setXh({ style: b.dataset.v }); };
+  $('xhColors').onclick = ev => { const b = ev.target.closest('button'); if (b) setXh({ color: b.dataset.v }); };
+  $('xhColor').oninput = () => setXh({ color: $('xhColor').value });
+  for (const [id, k] of [['xhLen', 'len'], ['xhThick', 'thick'], ['xhGap', 'gap'], ['xhAlpha', 'alpha']]) $(id).oninput = () => setXh({ [k]: parseFloat($(id).value) });
+  $('xhOutline').onclick = () => setXh({ outline: !settings.xh.outline });
+  $('xhDyn').onclick = () => setXh({ dyn: !settings.xh.dyn });
+  $('xhReset').onclick = () => setXh({ ...XH_DEFAULT });
+  renderXh();
   const toggleSound = () => { settings.sound = !settings.sound; store.set('sound', settings.sound ? '1' : '0'); audio.setOn(settings.sound); renderSettings(); };
   $('muteBtn').onclick = toggleSound; $('pauseMute').onclick = toggleSound;
   $('rkPlayBtn').onclick = () => {
