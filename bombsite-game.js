@@ -147,6 +147,9 @@
   // Real hands (bombsite/hand.glb) arrive a moment after start; rebuild the first-person view model when they do
   models.hands.onReady.push(() => { vmKey = ''; });
   models.loadHands('bombsite/hand.glb');
+  // Cases and skins (cosmetic, this browser only): an equipped skin repaints your own first-person gun
+  const CASES = window.BombsiteCases || null;
+  const skinOf = look => CASES ? CASES.skinFor(look) : null;
   const fx = FXL.createEffects(THREE, scene);
   function resize() {
     const w = innerWidth, h = innerHeight;
@@ -250,12 +253,15 @@
       const n = Math.min(w.def.mag - w.ammo, w.reserve); w.ammo += n; w.reserve -= n; e.reloadUntil = 0;
     }
   }
-  // Accuracy tuning: every gun is far tighter than the table above says (standing, running, jumping and spraying).
-  // Shotgun pellets keep more of their cone so the Brawler still works like a shotgun. Same for players and bots.
-  const SPREAD_K = { base: 0.2, move: 0.25, air: 0.3, spray: 0.25, pellets: 0.6 };
+  // Accuracy tuning: standing still is pinpoint (almost no spread), while running and jumping keep the table's full
+  // penalties. Spraying still opens up a little. Unscoped snipers keep their spread (no free noscopes); shotgun
+  // pellets keep most of their cone. Same for players and bots.
+  const SPREAD_K = { base: 0.03, move: 1, air: 1, spray: 0.25, pellets: 0.6 };
   function spreadOf(e, w) {
     const d = w.def, K = SPREAD_K;
-    let s = (d.scope ? (e.scope && T - e.scopeT > 0.16 ? d.scoped : d.spread) : d.spread) * (d.pellets ? K.pellets : K.base);
+    let s;
+    if (d.scope) s = e.scope && T - e.scopeT > 0.16 ? d.scoped * K.base : d.spread;
+    else s = d.spread * (d.pellets ? K.pellets : K.base);
     const sp = hSpeed(e) / 6.35;
     s += d.move * Math.max(0, sp - 0.2) / 0.8 * K.move;
     if (!e.onGround) s += (d.jumpAcc && Math.abs(e.vel.y) < 1.5 ? 0.15 : (d.cat === 'sniper' ? 9 : 4 + d.move * 0.6)) * K.air;
@@ -1662,9 +1668,21 @@
     if (G.online && NET.host) { emit(['end', quit ? 1 : 0]); hostSend(true); netSend({ t: 'b_end' }); }
     unlockPointer(); setBuy(false); $('board').hidden = true;
     if (quit) { toMenu(); return; }
-    showEnd(won, mine, theirs, rk, G.ranked ? '' : G.online ? 'Online match' : `Practice against ${G.label} bots.`);
+    // Cases for how you played
+    let got = null;
+    if (CASES) {
+      const s = player.stats, top = ents.every(x => x === player || x.stats.k <= s.k);
+      got = CASES.reward({ finished: true, won, kills: Math.max(0, s.k), deaths: s.d, mvps: s.mvp, top });
+    }
+    showEnd(won, mine, theirs, rk, G.ranked ? '' : G.online ? 'Online match' : `Practice against ${G.label} bots.`, got);
   }
-  function showEnd(won, mine, theirs, rk, text) {
+  function showEnd(won, mine, theirs, rk, text, got) {
+    const ec = $('endCases');
+    if (got && got.n > 0) {
+      ec.innerHTML = `<b>+${got.n} Dunehold Case${got.n === 1 ? '' : 's'}</b><ul>${got.why.map(w => `<li>${esc(w[0])} · +${w[1]}</li>`).join('')}</ul>` +
+        (got.why.reduce((a, w) => a + w[1], 0) > got.n ? '<ul><li>5 cases at most per match</li></ul>' : '');
+      ec.hidden = false; $('endOpen').hidden = false;
+    } else { ec.hidden = true; $('endOpen').hidden = true; }
     $('endTitle').textContent = won ? 'Victory' : mine === theirs ? 'Draw' : 'Defeat';
     $('endTitle').className = won ? 'win' : 'loss';
     $('endScore').innerHTML = `<span class="${player.team.toLowerCase()}">${mine}</span> – <span class="${other(player.team).toLowerCase()}">${theirs}</span>`;
@@ -1692,10 +1710,10 @@
   function updateVM(dt) {
     const e = player;
     const show = G && camMode === 'fp' && e.alive && !(e.scope && cur(e) && cur(e).def.scope);
-    const look = show ? lookOf(e) : null, key = look ? look + e.team : '';
+    const look = show ? lookOf(e) : null, skin = look ? skinOf(look) : null, key = look ? look + e.team + (skin ? skin.id : '') : '';
     if (key !== vmKey) {
       if (vm) vmScene.remove(vm);
-      vm = look ? models.viewModel(look, e.team) : null; vmKey = key;
+      vm = look ? models.viewModel(look, e.team, skin) : null; vmKey = key;
       if (vm) {
         vmFlash = new THREE.Sprite(new THREE.SpriteMaterial({ map: fx.tex.star, color: 0xffd080, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
         vmFlash.scale.set(0.22, 0.22, 1); vmFlash.position.copy(vm.userData.muzzle); vmFlash.visible = false;
@@ -1959,7 +1977,7 @@
     const xh = $('xh');
     const hideXh = !e.alive || camMode !== 'fp' || (w && w.def.cat === 'sniper') || (w && w.def.id === 'bomb');
     xh.hidden = hideXh;
-    if (!hideXh) styleXh(xh, w && w.def.mag ? spreadOf(e, w) * 12 : 0);
+    if (!hideXh) styleXh(xh, w && w.def.mag ? spreadOf(e, w) * 9 : 0);
     $('scopeOv').hidden = !(camMode === 'fp' && e.alive && w && w.def.scope && e.scope);
     // Hints and progress
     let hint = '';
@@ -3033,6 +3051,8 @@
     const r = G && G.ranked; toMenu(); (r ? $('rkPlayBtn') : $('playBtn')).click();
   };
   $('endMenu').onclick = () => toMenu();
+  $('endOpen').onclick = () => { toMenu(); if (CASES) CASES.show(); };
+  if (CASES) CASES.init({ THREE, models, audio, muted: () => !settings.sound, onChange: () => { vmKey = ''; } });
   if (matchMedia('(hover: none)').matches) $('touchNote').hidden = false;
   addEventListener('beforeunload', ev => { if (G && !G.over && (G.ranked || NET.host)) { ev.preventDefault(); ev.returnValue = ''; } });
   renderSettings(); setTab(tab);
@@ -3135,6 +3155,7 @@
       get T() { return T; }, get G() { return G; }, get R() { return R; }, get ents() { return ents; }, get player() { return player; }, bomb, smokes, fires, nades, drops,
       startMatch, setSpeed(s) { speedMul = s; }, step, tryBuy, throwNade, selectSlot, shoot, endRound, perceive, solveThrow, simulateNade, W,
       unpause() { paused = false; $('pauseBox').hidden = true; },
+      giveCases(n) { if (CASES) CASES.give(n); }, endMatch,
       // Run the game without rendering (dt steps), then draw one frame; returns ms per step and for the frame
       advance(sec, dt) {
         dt = dt || 1 / 60; const t0 = performance.now(); let n = 0;

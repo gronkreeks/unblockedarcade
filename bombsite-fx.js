@@ -192,18 +192,86 @@
       const m = atob(d.m), col = new Float32Array(n), c = new THREE.Color(), lift = R.lift || 1.6;
       const cols = d.c.map(h => { c.setHex(R.tint && R.tint[h] !== undefined ? R.tint[h] : h); return [Math.min(1, c.r * lift + 0.035), Math.min(1, c.g * lift + 0.035), Math.min(1, c.b * lift + 0.035)]; });
       for (let t = 0; t < m.length; t++) { const cc = cols[m.charCodeAt(t)]; for (let k = 0; k < 3; k++) col.set(cc, t * 9 + k * 3); }
+      // Skin paint mask: everything takes paint except the darkest part (barrel, grip tape...) when it is a small share
+      const share = d.c.map(() => 0); for (let t = 0; t < m.length; t++) share[m.charCodeAt(t)]++;
+      let dark = -1, dl = 9;
+      cols.forEach((cc, i) => { const l = cc[0] * 0.3 + cc[1] * 0.59 + cc[2] * 0.11; if (share[i] && l < dl) { dl = l; dark = i; } });
+      if (d.c.length < 2 || share[dark] > m.length * 0.4 || R.knife) dark = -1;
+      const paint = new Float32Array(n / 3);
+      for (let t = 0; t < m.length; t++) { const v = m.charCodeAt(t) === dark ? 0 : 1; paint[t * 3] = paint[t * 3 + 1] = paint[t * 3 + 2] = v; }
+      let zMin = 9, zMax = -9; for (let i = 2; i < n; i += 3) { zMin = Math.min(zMin, pos[i]); zMax = Math.max(zMax, pos[i]); }
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      geo.setAttribute('aPaint', new THREE.BufferAttribute(paint, 1));
       geo.computeVertexNormals();
       const out = {
-        geo, muzzle: new THREE.Vector3(0, muzN ? muzY / muzN : 0, -(b[3] - gx) * s),
+        geo, zr: [zMin, zMax], muzzle: new THREE.Vector3(0, muzN ? muzY / muzN : 0, -(b[3] - gx) * s),
         fore: R.fore ? [0, (R.fore[1] - gy) * s, -(R.fore[0] - gx) * s] : null,
       };
       realCache.set(id, out); return out;
     }
-    function realGun(id) {
+    // ── Skins ──
+    // A skin paints the gun in gun space (metres: -z toward the muzzle, y up), keeping the model's own shading.
+    // skin = { id, pat: 'solid'|'camo'|'tiger'|'fade'|'hex'|'marble', c: [hex, hex, hex], scale, wear (0..1), seed, shine }
+    const PAT = { solid: 0, camo: 1, tiger: 2, fade: 3, hex: 4, marble: 5 };
+    const SKIN_GLSL = `
+      uniform vec3 uC1; uniform vec3 uC2; uniform vec3 uC3;
+      uniform float uPat; uniform float uScale; uniform float uWear; uniform float uSeed; uniform vec2 uZ;
+      varying vec3 vSP; varying float vPaint;
+      float h3(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+      float n3(vec3 x) {
+        vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(mix(h3(i), h3(i + vec3(1.0, 0.0, 0.0)), f.x), mix(h3(i + vec3(0.0, 1.0, 0.0)), h3(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),
+                   mix(mix(h3(i + vec3(0.0, 0.0, 1.0)), h3(i + vec3(1.0, 0.0, 1.0)), f.x), mix(h3(i + vec3(0.0, 1.0, 1.0)), h3(i + vec3(1.0, 1.0, 1.0)), f.x), f.y), f.z);
+      }
+      float fbm(vec3 p) { float a = 0.5, s = 0.0; for (int i = 0; i < 4; i++) { s += a * n3(p); p *= 2.03; a *= 0.5; } return s / 0.9375; }
+      vec3 skinCol(vec3 p) {
+        vec3 q = p * uScale + vec3(uSeed, uSeed * 0.7, uSeed * 1.3);
+        if (uPat < 0.5) return mix(uC1, uC2, smoothstep(0.35, 0.75, fbm(q * 0.8)) * 0.5);
+        if (uPat < 1.5) { float a = fbm(q), b = fbm(q * 1.6 + 7.3); vec3 c = a < 0.48 ? uC1 : uC2; return b > 0.6 ? uC3 : c; }
+        if (uPat < 2.5) { float w = sin(q.z * 2.6 + q.y * 1.6 + fbm(q * 1.2) * 7.0); vec3 c = mix(uC1, uC2, smoothstep(0.45, 0.62, w)); return mix(c, uC3, smoothstep(0.55, 0.8, fbm(q * 0.7 + 3.1)) * 0.6); }
+        if (uPat < 3.5) { float t = clamp((p.z - uZ.x) / max(0.01, uZ.y - uZ.x), 0.0, 1.0) + (fbm(q * 2.0) - 0.5) * 0.12; return t < 0.5 ? mix(uC1, uC2, smoothstep(0.05, 0.5, t)) : mix(uC2, uC3, smoothstep(0.5, 0.95, t)); }
+        if (uPat < 4.5) {
+          vec2 u = vec2(q.z, q.y + q.x * 0.3) * 1.6, r = vec2(1.0, 1.7320508), h = r * 0.5;
+          vec2 a = mod(u, r) - h, b = mod(u - h, r) - h, g = dot(a, a) < dot(b, b) ? a : b, ag = abs(g);
+          float d = max(dot(ag, normalize(r)), ag.x), id = h3(vec3(floor((u - g) * 4.0), uSeed));
+          vec3 cell = id > 0.82 ? uC3 : uC1; return mix(cell, uC2, smoothstep(0.4, 0.46, d));
+        }
+        float v = abs(sin(q.z * 1.8 + q.y + fbm(q * 1.4) * 9.0));
+        return mix(mix(uC2, uC3, smoothstep(0.4, 0.8, fbm(q * 3.0))), uC1, smoothstep(0.02, 0.22, v));
+      }`;
+    const skinCache = new Map();
+    function skinMat(id, skin, r) {
+      const key = id + '|' + skin.id + '|' + (skin.wear || 0).toFixed(3);
+      if (skinCache.has(key)) return skinCache.get(key);
+      const shine = skin.shine || 0;
+      const m = new THREE.MeshPhongMaterial({ vertexColors: true, shininess: 8 + shine * 70, specular: new THREE.Color(0.06 + shine * 0.5, 0.06 + shine * 0.45, 0.06 + shine * 0.35) });
+      const c = (skin.c || []).map(h => new THREE.Color(h));
+      while (c.length < 3) c.push(c[c.length - 1] || new THREE.Color(0x888888));
+      const U = {
+        uC1: { value: c[0] }, uC2: { value: c[1] }, uC3: { value: c[2] }, uPat: { value: PAT[skin.pat] || 0 },
+        uScale: { value: skin.scale || 12 }, uWear: { value: skin.wear || 0 }, uSeed: { value: skin.seed || 0 }, uZ: { value: new THREE.Vector2(r.zr[0], r.zr[1]) },
+      };
+      m.onBeforeCompile = sh => {
+        Object.assign(sh.uniforms, U);
+        sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aPaint; varying vec3 vSP; varying float vPaint;')
+          .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSP = position; vPaint = aPaint;');
+        sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n' + SKIN_GLSL)
+          .replace('#include <color_fragment>', `#include <color_fragment>
+            {
+              float lum = dot(vColor, vec3(0.3, 0.59, 0.11));
+              vec3 paint = skinCol(vSP) * clamp(0.55 + lum * 0.9, 0.0, 1.15);
+              float wearN = fbm(vSP * 150.0 + uSeed), scuff = smoothstep(0.78 - uWear * 0.42, 0.82 - uWear * 0.42, wearN);
+              vec3 bare = mix(vColor, vec3(0.45, 0.45, 0.44), 0.4);
+              diffuseColor.rgb = mix(diffuseColor.rgb, mix(paint, bare, scuff), vPaint);
+            }`);
+      };
+      m.customProgramCacheKey = () => 'bsSkin';
+      skinCache.set(key, m); return m;
+    }
+    function realGun(id, skin) {
       const r = realGeometry(id); if (!r) return null;
-      const g = new THREE.Group(), m = new THREE.Mesh(r.geo, realMat);
+      const g = new THREE.Group(), m = new THREE.Mesh(r.geo, skin ? skinMat(id, skin, r) : realMat);
       g.add(m);
       g.userData.muzzle = r.muzzle.clone(); g.userData.gripL = r.fore; g.userData.real = id;
       return g;
@@ -250,9 +318,9 @@
     // pose.c = centre of the closed hand in hand space (measured from the posed middle finger), where the grip passes through
     const POSES = {
       grip: { f: [[1.0, 1.25, 0.7], [1.55, 1.45, 0.75], [1.6, 1.45, 0.75], [1.65, 1.35, 0.7]], t: [1.3, 0.5, 0.5], c: [0.012, -0.02, 0.016] },
-      trigger: { f: [[0.55, 0.9, 0.5], [1.55, 1.45, 0.75], [1.6, 1.45, 0.75], [1.65, 1.35, 0.7]], t: [1.3, 0.5, 0.5], c: [0.012, -0.02, 0.016] },
-      cup: { f: [[0.9, 1.0, 0.5], [1.0, 1.05, 0.5], [1.05, 1.05, 0.5], [1.1, 1.0, 0.5]], t: [1.0, 0.3, 0.3], c: [0.0, -0.018, 0.016] },
-      fore: { f: [[0.85, 0.9, 0.45], [0.95, 0.95, 0.45], [1.0, 0.95, 0.45], [1.05, 0.9, 0.45]], t: [0.5, 0.2, 0.2], c: [-0.002, -0.016, 0.016] },
+      trigger: { f: [[0.25, 0.35, 0.2], [1.55, 1.45, 0.75], [1.6, 1.45, 0.75], [1.65, 1.35, 0.7]], tf: -0.8, t: [0, 0.15, 0.15], c: [0.012, -0.02, 0.016] },
+      cup: { f: [[0.9, 1.0, 0.5], [1.0, 1.05, 0.5], [1.05, 1.05, 0.5], [1.1, 1.0, 0.5]], tf: -0.8, t: [0, 0.1, 0.1], c: [0.0, -0.018, 0.016] },
+      fore: { f: [[0.95, 1.0, 0.5], [1.05, 1.05, 0.5], [1.1, 1.05, 0.5], [1.15, 1.0, 0.5]], tf: -0.8, t: [0, 0.1, 0.1], c: [-0.002, -0.016, 0.016] },
       ball: { f: [[0.7, 0.75, 0.4], [0.75, 0.8, 0.4], [0.8, 0.8, 0.4], [0.85, 0.75, 0.4]], t: [1.0, 0.3, 0.3], c: [-0.011, -0.017, 0.016] },
     };
     HAND.poses = POSES;
@@ -261,8 +329,12 @@
       if (HAND.cache.has(key)) return HAND.cache.get(key);
       const P = POSES[poseName], sk = HAND.mesh, bones = sk.skeleton.bones;
       bones.forEach((bn, i) => { bn.quaternion.copy(HAND.rest[i].q); bn.position.copy(HAND.rest[i].p); });
+      // Squeeze the fingers together (the WebXR hand rests with them spread), then curl each joint
+      const sq = P.sq === undefined ? 0.12 : P.sq;
+      FINGERS.forEach((f, i) => bend(chainOf(f), 1, 1, 0, 0, [-sq, 0, sq * 0.6, sq * 1.2][i]));
       FINGERS.forEach((f, i) => { const ch = chainOf(f); SEGS.forEach((s, j) => bend(ch, j + 1, 0, 0, 1, -P.f[i][j])); });
-      // Thumb: swing across the palm, then curl its joints
+      // Thumb: turn it forward along the fingers (tf), swing across the palm, then curl its joints
+      bend(THUMB, 0, 1, 0, 0, P.tf || 0);
       bend(THUMB, 0, 0, 1, 0.3, P.t[0]);
       bend(THUMB, 1, 0.3, 0, 1, -P.t[1]);
       bend(THUMB, 2, 0.3, 0, 1, -P.t[2]);
@@ -277,14 +349,25 @@
       const idx = Array.from(src.index.array);
       if (mirror) for (let i = 0; i < idx.length; i += 3) { const t = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = t; }
       geo.setIndex(idx); geo.computeVertexNormals();
+      // Puff it out a little so it reads as a glove: fuller fingers with no gaps between them
+      // (normals are averaged over vertices that share a position, so UV seams don't split open)
+      const nrm = geo.attributes.normal.array, GLOVE = 0.0028, acc = new Map(), keyOf = i => Math.round(pos[i] * 2e4) + ',' + Math.round(pos[i + 1] * 2e4) + ',' + Math.round(pos[i + 2] * 2e4);
+      for (let i = 0; i < pos.length; i += 3) { const k = keyOf(i), a = acc.get(k) || [0, 0, 0]; a[0] += nrm[i]; a[1] += nrm[i + 1]; a[2] += nrm[i + 2]; acc.set(k, a); }
+      const keys = []; for (let i = 0; i < pos.length; i += 3) keys.push(keyOf(i));
+      keys.forEach((k, j) => { const a = acc.get(k), L = Math.hypot(a[0], a[1], a[2]) || 1; pos[j * 3] += a[0] / L * GLOVE; pos[j * 3 + 1] += a[1] / L * GLOVE; pos[j * 3 + 2] += a[2] / L * GLOVE; });
+      geo.computeVertexNormals();
+      // Smooth the shading across those seams too
+      const nn = geo.attributes.normal.array, acc2 = new Map();
+      keys.forEach((k, j) => { const a = acc2.get(k) || [0, 0, 0]; a[0] += nn[j * 3]; a[1] += nn[j * 3 + 1]; a[2] += nn[j * 3 + 2]; acc2.set(k, a); });
+      keys.forEach((k, j) => { const a = acc2.get(k), L = Math.hypot(a[0], a[1], a[2]) || 1; nn[j * 3] = a[0] / L; nn[j * 3 + 1] = a[1] / L; nn[j * 3 + 2] = a[2] / L; });
       // Where the wrist joint sits, for the sleeve
       const w = new THREE.Vector3(); HAND.bones.wrist.getWorldPosition(w); if (mirror) w.x = -w.x;
       const out = { geo, wrist: w };
       HAND.cache.set(key, out); return out;
     }
 
-    function gun(id) {
-      const rg = realGun(id); if (rg) return rg;
+    function gun(id, skin) {
+      const rg = realGun(id, skin); if (rg) return rg;
       const L = LOOK[id] || LOOK.glock, g = new THREE.Group();
       let muzzle = -0.2, gripL = [0, -0.02, -0.12];
       const b = L.body, f = L.furn;
@@ -380,7 +463,7 @@
     const HOLD = {
       shoot: { pose: 'trigger', r: [0, 4, 8], dp: [0, 0, 0], elbow: [0.13, -0.32, 0.48] },
       fore: { pose: 'fore', r: [-15, -25, 95], dp: [0, 0, 0], elbow: [-0.36, -0.46, 0.1] },
-      cup: { pose: 'cup', r: [0, -4, -8], dp: [-0.012, -0.03, -0.01], elbow: [-0.2, -0.34, 0.45] },
+      cup: { pose: 'cup', r: [0, -4, -8], dp: [-0.008, -0.02, -0.012], elbow: [-0.2, -0.34, 0.45] },
       knife: { pose: 'grip', r: [10, 0, 0], dp: [0, 0, 0], elbow: [0.12, -0.34, 0.42] },
       nade: { pose: 'ball', r: [80, 0, 10], dp: [0.005, -0.02, 0.01], elbow: [0.12, -0.34, 0.42] },
     };
@@ -402,12 +485,15 @@
       return out;
     }
     const _y = new THREE.Vector3(0, 1, 0), _d = new THREE.Vector3();
-    function sleeveTo(parent, from, to, mat) {
-      _d.subVectors(to, from); const len = _d.length();
-      const m = new THREE.Mesh(new THREE.CylinderGeometry(0.031, 0.046, len, 10, 1, true), mat);
-      m.position.copy(from).addScaledVector(_d, 0.5);
-      m.quaternion.setFromUnitVectors(_y, _d.normalize());
-      parent.add(m); return m;
+    function sleeveTo(parent, from, to, mat, cuffMat) {
+      _d.subVectors(to, from); const len = _d.length(), q = new THREE.Quaternion().setFromUnitVectors(_y, _d.clone().normalize());
+      // Forearm in the team sleeve, narrow at the wrist and wider toward the elbow (CylinderGeometry: top = +y = elbow end)
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(0.037, 0.027, len, 14, 1, true), mat);
+      m.position.copy(from).addScaledVector(_d, 0.5); m.quaternion.copy(q); parent.add(m);
+      // Glove cuff over the joint between hand and sleeve
+      const c = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.028, 0.035, 14, 1, false), cuffMat);
+      c.position.copy(from).addScaledVector(_d.normalize(), 0.006); c.quaternion.copy(q); parent.add(c);
+      return m;
     }
     function placeHand(root, h, gloveM, sleeveM) {
       const hg = handGeometry(h.pose, h.mirror), m = new THREE.Mesh(hg.geo, gloveM);
@@ -418,18 +504,18 @@
       root.add(m);
       // Sleeve from just above the wrist out to the elbow
       const w = hg.wrist.clone().applyEuler(m.rotation).add(m.position), el = new THREE.Vector3(...h.elbow);
-      w.addScaledVector(_d.subVectors(el, w).normalize(), 0.012);
-      sleeveTo(root, w, el, sleeveM);
+      w.addScaledVector(_d.subVectors(el, w).normalize(), 0.004);
+      sleeveTo(root, w, el, sleeveM, gloveM);
     }
     // First-person arms holding a gun (in the view-model scene)
-    function viewModel(id, team) {
-      const root = new THREE.Group(), g = gun(id), sleeve = team === 'T' ? 0x8f7550 : 0x2f4866, glove = team === 'T' ? 0x3b3026 : 0x1e2630;
+    function viewModel(id, team, skin) {
+      const root = new THREE.Group(), g = gun(id, skin), sleeve = team === 'T' ? 0x8f7550 : 0x2f4866, glove = team === 'T' ? 0x3b3026 : 0x1e2630;
       root.add(g);
       const k = (LOOK[id] || {}).kind;
       root.userData.muzzle = g.userData.muzzle;
       root.userData.kind = k;
       if (HAND.ready) {
-        const gm = mat(team === 'T' ? 0x5a4632 : 0x333d4a), sm = mat(sleeve, { side: THREE.DoubleSide });
+        const gm = mat(team === 'T' ? 0x5b4330 : 0x55606e), sm = mat(sleeve, { side: THREE.DoubleSide });
         for (const h of holds(id, k, g)) placeHand(root, h, gm, sm);
         return root;
       }

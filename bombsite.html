@@ -92,6 +92,41 @@
     .sliders b { color: #fff; }
     .hint.err { color: #ff9a8a; }
     .hint.err:empty { display: none; }
+    /* ── Cases and skins ── */
+    .cshead { display: flex; align-items: center; gap: 0.9rem; flex-wrap: wrap; }
+    .casebox { width: 64px; height: 46px; border-radius: 10px; background: linear-gradient(160deg, #e0a84a, #8a5a22); border: 2px solid #ffd27a; box-shadow: inset 0 -8px 0 rgba(0,0,0,0.25); position: relative; flex: none; }
+    .casebox::after { content: ''; position: absolute; left: 26px; top: 14px; width: 10px; height: 12px; border-radius: 3px; background: #3a2610; }
+    .cshead .grow { flex: 1; min-width: 160px; }
+    .cshead h3 { font-size: 1.05rem; font-weight: 900; }
+    #csCount { color: var(--gold); }
+    #csInv { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 0.45rem; margin-top: 0.8rem; }
+    .skin { position: relative; font-family: inherit; color: #fff; text-align: left; background: rgba(255,255,255,0.05); border: 2px solid rgba(255,255,255,0.1); border-bottom: 4px solid var(--rc); border-radius: 12px; padding: 0.35rem 0.5rem 0.45rem; cursor: pointer; }
+    .skin:hover { background: rgba(255,255,255,0.1); }
+    .skin.eq { border-color: var(--gold); border-bottom-color: var(--rc); }
+    .skin img { display: block; width: 100%; aspect-ratio: 2 / 1; object-fit: contain; }
+    .skin b { display: block; font-size: 0.78rem; font-weight: 900; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .skin small { font-size: 0.68rem; font-weight: 700; color: var(--muted); }
+    .skin em { position: absolute; top: 0.3rem; right: 0.4rem; font-style: normal; font-size: 0.6rem; font-weight: 900; color: #1a1400; background: var(--gold); border-radius: 6px; padding: 0 0.3rem; }
+    #csOdds { margin-top: 0.7rem; display: grid; gap: 0.3rem; }
+    .oddrow { display: grid; grid-template-columns: 100px 60px 1fr; gap: 0.5rem; align-items: baseline; font-size: 0.8rem; font-weight: 800; border-left: 4px solid var(--rc); padding-left: 0.5rem; }
+    .oddrow small { color: var(--muted); font-weight: 700; }
+    #csBox .box { width: min(760px, 100%); }
+    #csWin { position: relative; overflow: hidden; height: 150px; border-radius: 14px; background: rgba(0,0,0,0.35); margin: 0.9rem 0 0.4rem; }
+    #csWin::after { content: ''; position: absolute; left: 50%; top: 0; bottom: 0; width: 3px; margin-left: -1px; background: var(--gold); box-shadow: 0 0 10px var(--gold); }
+    #csReel { display: flex; gap: 8px; padding: 10px 0; will-change: transform; }
+    .tile { flex: none; width: 124px; height: 130px; border-radius: 10px; background: linear-gradient(180deg, rgba(255,255,255,0.06), rgba(0,0,0,0.25)); border-bottom: 5px solid var(--rc); padding: 6px; text-align: center; overflow: hidden; }
+    .tile img { width: 100%; aspect-ratio: 2 / 1; object-fit: contain; display: block; }
+    .tile span { display: block; font-size: 0.65rem; font-weight: 800; color: var(--muted); margin-top: 4px; }
+    .tile b { display: block; font-size: 0.78rem; font-weight: 900; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .tile.gold { background: linear-gradient(180deg, rgba(245,197,24,0.35), rgba(0,0,0,0.25)); }
+    .tile.gold i { display: block; font-style: normal; font-size: 2.6rem; color: var(--gold); line-height: 1.6; }
+    #csReveal { --rc: #fff; }
+    #csRevCv { width: 100%; max-width: 560px; aspect-ratio: 2 / 1; display: block; margin: 0.4rem auto 0; background: radial-gradient(closest-side, color-mix(in srgb, var(--rc) 35%, transparent), transparent); }
+    #csRevRar { color: var(--rc); font-weight: 900; letter-spacing: 2px; text-transform: uppercase; font-size: 0.8rem; }
+    #csRevName { font-size: 1.5rem; font-weight: 800; margin-top: 0.2rem; }
+    #endCases { margin: 0.2rem 0 0.4rem; padding: 0.7rem; border-radius: 14px; background: rgba(245,197,24,0.1); border: 1px solid rgba(245,197,24,0.35); }
+    #endCases b { color: var(--gold); font-size: 1.15rem; }
+    #endCases ul { list-style: none; font-size: 0.8rem; font-weight: 700; color: var(--muted); margin-top: 0.25rem; }
 
     /* ── HUD ── */
     #hud { position: fixed; inset: 0; pointer-events: none; z-index: 5; text-shadow: 0 1px 3px rgba(0,0,0,0.85); }
@@ -343,6 +378,19 @@
       <p class="hint err" id="onErr"></p>
     </div>
 
+    <div class="card" id="csCard">
+      <div class="lbl">Cases and skins</div>
+      <div class="cshead">
+        <div class="casebox" aria-hidden="true"></div>
+        <div class="grow"><h3>Dunehold Case · <span id="csCount">0</span> unopened</h3><p class="hint" style="margin-top:0.15rem">Earn cases by finishing matches: more for winning, kills, top fragging and MVPs. Skins only change how your own gun looks.</p></div>
+        <button class="btn btn-gold" id="csOpen" type="button">Open case</button>
+      </div>
+      <div id="csInv"></div>
+      <p class="hint" id="csEmpty">Your skins show up here. Click one to equip it, click again to take it off.</p>
+      <button class="back" id="csOddsBtn" type="button" style="cursor:pointer;font-family:inherit;margin-top:0.7rem">What's in the case</button>
+      <div id="csOdds" hidden></div>
+    </div>
+
     <div class="card" style="margin-top:0.9rem">
       <div class="grid2">
         <div>
@@ -418,8 +466,10 @@
     <p id="endText"></p>
     <div class="stats" id="endStats"></div>
     <div id="endRank"></div>
+    <div id="endCases" hidden></div>
     <div class="btns">
       <button class="btn btn-gold" id="endAgain" type="button">Play again</button>
+      <button class="btn btn-glass" id="endOpen" type="button" hidden>Open cases</button>
       <button class="btn btn-glass" id="endMenu" type="button">Menu</button>
     </div>
   </div>
@@ -435,6 +485,23 @@
     </div>
   </div>
 </div>
+<div class="over" id="csBox" hidden>
+  <div class="box">
+    <h2 style="font-size:1.4rem">Dunehold Case</h2>
+    <div id="csSpin"><div id="csWin"><div id="csReel"></div></div><p>Opening…</p></div>
+    <div id="csReveal" hidden>
+      <canvas id="csRevCv" width="560" height="280"></canvas>
+      <div id="csRevRar"></div>
+      <div id="csRevName"></div>
+      <p id="csRevWear"></p>
+      <div class="btns">
+        <button class="btn btn-gold" id="csEquip" type="button">Equip</button>
+        <button class="btn btn-glass" id="csAgain" type="button">Open another</button>
+        <button class="btn btn-glass" id="csClose" type="button">Done</button>
+      </div>
+    </div>
+  </div>
+</div>
 <div class="over" id="clickBox" hidden><div class="box"><h2 style="font-size:1.3rem">Click to keep playing</h2></div></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
@@ -443,7 +510,8 @@
 <script src="net.js?v=1"></script>
 <script src="bombsite-world.js?v=2"></script>
 <script src="bombsite-guns.js?v=1"></script>
-<script src="bombsite-fx.js?v=5"></script>
-<script src="bombsite-game.js?v=10"></script>
+<script src="bombsite-fx.js?v=6"></script>
+<script src="bombsite-cases.js?v=1"></script>
+<script src="bombsite-game.js?v=11"></script>
 </body>
 </html>
