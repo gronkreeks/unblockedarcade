@@ -3,7 +3,7 @@
 // walk/run/sprint cycles, crouch, jump/fall/land, aiming, reloading, melee swings and death falls.
 import * as THREE from 'three';
 import { ITEMS, WEAR_SLOTS } from '../data/items.js';
-import { buildItemModel } from './WeaponModels.js';
+import { heldItemParts } from './WeaponModels.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 let M = null;
@@ -51,18 +51,10 @@ function torsoGeo(w, h, d, k) {
   });
 }
 
-// What a character holds: the item's model merged into one piece per material and built once per item,
-// so every bot holding the same gun shares it and it's drawn as one batch.
-const HELD = new Map();
+// What a character holds: the item's model merged into one piece per material (see heldItemParts) and
+// built once per item, so every bot holding the same gun shares it and it's drawn as a few batches.
 function heldModel(id) {
-  let t = HELD.get(id);
-  if (!t) {
-    const src = buildItemModel(id), list = [];
-    src.updateMatrixWorld(true);
-    src.traverse(o => { if (o.isMesh && o.visible) list.push([o.geometry.clone().applyMatrix4(o.matrixWorld), o.material]); });
-    t = { parts: mergeByMat(list), weapon: src.userData.weapon };
-    HELD.set(id, t);
-  }
+  const t = heldItemParts(id);
   const g = new THREE.Group();
   for (const [geo, mat] of t.parts) g.add(new THREE.Mesh(geo, mat));
   g.userData.weapon = t.weapon;
