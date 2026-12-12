@@ -59,7 +59,9 @@ const GAMES = {
   },
   // Bombsite: the most kills in one Champion match (first to 6 rounds, 11 at most, 5 enemies a round).
   bombsite: {
-    minT: 90, maxT: 3 * 3600, floor: 0, stats: { kills: [0, 60], deaths: [0, 60], hs: [0, 60] },
+    // A round can't be shorter than its freeze and after-round time, and each has 5 enemies to kill
+    minT: 90, maxT: 3 * 3600, floor: 0, stats: { kills: [0, 60], deaths: [0, 60], hs: [0, 60], rounds: [6, 11] },
+    check: (t, s) => t >= 2 + 13 * s.rounds && s.kills <= 5 * s.rounds,
     score: (t, s) => s.kills,
   },
   // Clan Wars: one survival world, posted while you play (Normal difficulty and up). Raids defended rank
@@ -153,6 +155,7 @@ function createChallenger(opts) {
       const v = Number(body.stats && body.stats[k]);
       stats[k] = Number.isFinite(v) ? Math.max(lo, Math.min(hi, Math.round(v))) : lo;
     }
+    if (G.check && !G.check(t, stats)) { log(`ANTICHEAT ${JSON.stringify({ type: 'challenger', game: run.game, why: 'impossible run', t, stats })}`); return { error: 'That run isn\'t possible in the time it took.' }; }
     const score = Math.max(G.floor == null ? 100 : G.floor, Math.round(G.score(t, stats)));
     usedRuns.set(run.nonce, run.start + MAX_RUN_MS);
     await ready;
