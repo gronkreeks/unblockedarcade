@@ -4,6 +4,7 @@
 // barrels, string, arrow, muzzle (empty marker), lh (left hand marker), sight (eye height above origin).
 import * as THREE from 'three';
 import { ITEMS } from '../data/items.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 const FLAME_OUT = new THREE.MeshBasicMaterial({ color: 0xff7a1a, transparent: true, opacity: 0.85, depthWrite: false });
 const FLAME_IN = new THREE.MeshBasicMaterial({ color: 0xffe08a });
 
@@ -64,23 +65,57 @@ function finish(g, info) {
 }
 
 // ---------- guns ----------
+// Modelled on the Rust item renders: scrap-built bodies, pipe barrels, taped grips and stocks, duct-taped
+// mags. Every gun is built around fixed anchor points the hands and animations expect: the right-hand
+// grip at the origin, the left hand on the 'lh' marker, the eye line at 'sight' when aiming, and the
+// rest positions of the moving parts (mag, bolt, slide, pump, cylinder, barrels, string, arrow).
+// Changing any of those moves the hands; reshape around them instead.
+const DARK = 0x1e1e1e, TAPE = 0xcdbf9a, TAPE_DARK = 0xa8946a, DUCT = 0x8d9399, BLUE = 0x3a6fb5, RED = 0xb8382c, ORANGE = 0xd9822b;
+const FWD = new THREE.Vector3(0, 0, -1);
+// a round rod from point a to point b
+function rod(a, b, r, material, seg = 8) {
+  const A = new THREE.Vector3(...a), B = new THREE.Vector3(...b), d = B.clone().sub(A), len = d.length();
+  const m = new THREE.Mesh(cyl(r, r, len, seg), material);
+  m.position.copy(A).add(B).multiplyScalar(0.5);
+  m.quaternion.setFromUnitVectors(FWD, d.normalize());
+  m.castShadow = true;
+  return m;
+}
+function ring(R, t, seg = 14, tseg = 6) {
+  const key = `t${R},${t},${seg},${tseg}`;
+  if (!geoCache.has(key)) { const g = new THREE.TorusGeometry(R, t, tseg, seg); scaleUV(g, 2); geoCache.set(key, g); }
+  return geoCache.get(key);
+}
+function tubeAlong(pts, r, seg = 16, rseg = 8) {
+  const g = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map(p => new THREE.Vector3(...p))), seg, r, rseg, false);
+  scaleUV(g, 3);
+  return g;
+}
+// diagonal cloth wraps around a stock: [z, y, height, tilt]
+function wraps(g, material, list) { for (const [z, y, h, r] of list) g.add(part(bbox(0.058, h, 0.022, 0.008), material, 0, y, z, r)); }
+// tape or cloth wraps around a round part running along Z
+function bands(g, material, r, x, y, zs, w = 0.014, seg = 10) { for (const z of zs) g.add(part(cyl(r, r, w, seg), material, x, y, z)); }
+// The rifle pistol grip: the same profile the right hand is posed around, optionally wrapped in tape.
+function pistolGrip(g, material, wrap) {
+  g.add(part(extrudeProfile([[-0.016, 0.02], [0.018, 0.02], [0.03, -0.075], [0.0, -0.08], [-0.02, -0.06]], 0.032), material, 0, 0, 0.01, 0, Math.PI / 2, 0));
+  if (wrap) for (const [y, z] of [[-0.012, 0.009], [-0.036, 0.004], [-0.06, -0.001]]) g.add(part(bbox(0.036, 0.014, 0.04, 0.005), wrap, 0, y, z, -0.12));
+}
+// The shared rifle body from the original models: receiver, top cover, pistol grip, trigger guard, barrel,
+// handguard, stock, iron sights, muzzle and left-hand markers. The options only change looks (materials,
+// tape); the grip, trigger, handguard and sight positions are what the hands and aim line are fitted to.
 function rifleBase(g, o) {
   const metal = mat('gunmetal'), poly = mat('polymer'), wood = mat('gunwood');
   const L = o.receiver || 0.24;
-  g.add(part(bbox(0.045, 0.06, L, 0.006), metal, 0, 0.045, -L / 2 + 0.03));
-  g.add(part(bbox(0.04, 0.02, L * 0.9, 0.006), metal, 0, 0.083, -L / 2 + 0.02)); // top cover
-  // pistol grip
-  if (o.grip !== false) g.add(part(extrudeProfile([[-0.016, 0.02], [0.018, 0.02], [0.03, -0.075], [0.0, -0.08], [-0.02, -0.06]], 0.032), o.gripMat || poly, 0, 0, 0.01, 0, Math.PI / 2, 0));
-  // trigger guard
-  g.add(part(bbox(0.006, 0.006, 0.06, 0.002), metal, 0, 0.005, -0.03));
-  // barrel + handguard
+  g.add(part(bbox(0.045, 0.06, L, 0.006), o.recMat || metal, 0, 0.045, -L / 2 + 0.03));
+  g.add(part(bbox(0.04, 0.02, L * 0.9, 0.006), o.coverMat || metal, 0, 0.083, -L / 2 + 0.02)); // top cover
+  if (o.grip !== false) pistolGrip(g, o.gripMat || poly, o.gripWrap);
+  g.add(part(bbox(0.006, 0.006, 0.06, 0.002), metal, 0, 0.005, -0.03));               // trigger guard
+  g.add(part(bbox(0.004, 0.016, 0.005, 0.001), metal, 0, 0.012, -0.018, 0.3));        // trigger
   const bl = o.barrel || 0.36;
   g.add(part(cyl(0.011, 0.01, bl, 12), metal, 0, 0.055, -L - bl / 2 + 0.03));
   if (o.handguard !== false) g.add(part(bbox(0.052, 0.05, o.hgLen || 0.18, 0.01), o.hgMat || wood, 0, 0.045, -L - (o.hgLen || 0.18) / 2 + 0.03));
-  // stock
   const S = (m) => { m.name = 'stock'; return m; };
   if (o.stock === 'wood') g.add(S(part(extrudeProfile([[0, 0.07], [0.24, 0.06], [0.26, -0.035], [0.22, -0.045], [0, 0.02]], 0.038, 0.004), wood, 0, 0.01, 0.06, 0, -Math.PI / 2, 0)));
-  if (o.stock === 'poly') g.add(S(part(extrudeProfile([[0, 0.07], [0.22, 0.065], [0.23, -0.03], [0.2, -0.04], [0.05, 0.03], [0, 0.03]], 0.036, 0.004), poly, 0, 0.01, 0.06, 0, -Math.PI / 2, 0)));
   if (o.stock === 'wire') { for (const y of [0.06, 0.0]) g.add(S(part(cyl(0.004, 0.004, 0.22, 6), metal, 0, y, 0.15))); g.add(S(part(bbox(0.03, 0.08, 0.012), metal, 0, 0.03, 0.26))); }
   // sights
   g.add(part(bbox(0.003, 0.024, 0.004, 0.001), metal, 0, 0.1, -L - bl + 0.06));
@@ -89,157 +124,276 @@ function rifleBase(g, o) {
   g.add(marker('lh', 0, 0.02, -L - 0.06));
   return { L, bl };
 }
-function curvedMag(n, len = 0.12, curve = 0.5, material) {
-  const g = new THREE.Group(); g.name = 'mag';
-  for (let i = 0; i < n; i++) { const t = i / n; const seg = part(bbox(0.024, len / n + 0.004, 0.05, 0.003), material, 0, -t * len, -t * t * curve * 0.06, t * curve * 0.6, 0, 0); g.add(seg); }
-  return g;
-}
 const GUNS = {
+  // Rust assault rifle: the AK body with its wooden handguard swapped for metal under a spring coil and
+  // orange tape, wooden grip, duct-taped banana mag, slotted brake and a red loop stock with blue tape.
   assault_rifle(g) {
-    const b = rifleBase(g, { receiver: 0.26, barrel: 0.38, stock: 'wood', hgLen: 0.2 });
-    const metal = mat('gunmetal');
-    g.add(part(cyl(0.008, 0.008, 0.2, 8), metal, 0, 0.083, -b.L - 0.08)); // gas tube
-    g.add(part(cyl(0.016, 0.016, 0.06, 10), metal, 0, 0.055, -b.L - b.bl + 0.0)); // muzzle brake
-    const mag = curvedMag(5, 0.15, 0.8, mat('gunmetal')); mag.position.set(0, 0.02, -0.1); g.add(mag);
+    const metal = mat('gunmetal'), steel = mat('metal'), orange = mat('cloth', ORANGE), duct = mat('cloth', DUCT), rub = mat('paint', DARK);
+    const b = rifleBase(g, { receiver: 0.26, barrel: 0.38, hgLen: 0.2, hgMat: metal, gripMat: mat('gunwood') });
+    g.add(part(cyl(0.008, 0.008, 0.2, 8), metal, 0, 0.083, -b.L - 0.08));                // gas tube
+    g.add(part(bbox(0.036, 0.02, 0.18, 0.008), metal, 0, 0.086, -b.L - 0.08));           // upper handguard
+    for (let i = 0; i < 8; i++) g.add(part(ring(0.034, 0.0035, 14, 5), steel, 0, 0.058, -b.L - 0.012 - i * 0.022, 0.18)); // spring coil
+    bands(g, orange, 0.037, 0, 0.058, [-b.L + 0.015, -b.L - 0.18], 0.016, 12);
+    g.add(part(bbox(0.02, 0.026, 0.026, 0.004), metal, 0, 0.072, -b.L - b.bl + 0.06));   // front sight block
+    for (const x of [-0.009, 0.009]) g.add(part(bbox(0.003, 0.03, 0.008, 0.001), metal, x, 0.098, -b.L - b.bl + 0.06));
+    g.add(part(cyl(0.016, 0.016, 0.06, 10), metal, 0, 0.055, -b.L - b.bl));             // muzzle brake
+    for (const z of [-0.625, -0.645]) g.add(part(bbox(0.02, 0.004, 0.008, 0.001), rub, 0, 0.07, z));
+    g.add(part(bbox(0.002, 0.02, 0.02, 0.001), mat('paint', 0xe0c020), -0.0235, 0.046, -0.06)); // sticker
+    const mag = bananaMag(0.15, 0.048, 0.05, 0.024, duct); mag.position.set(0, 0.02, -0.1);
+    for (const t of [0.3, 0.55, 0.8]) mag.add(part(bbox(0.027, 0.008, 0.054, 0.002), rub, 0, -t * 0.15, -t * t * 0.048, t * 0.6));
+    g.add(mag);
     const bolt = part(bbox(0.012, 0.012, 0.03, 0.003), metal, 0.03, 0.07, -0.12); bolt.name = 'bolt'; g.add(bolt);
+    const stock = new THREE.Group(); stock.name = 'stock'; g.add(stock);
+    const red = mat('paint', RED), blue = mat('cloth', BLUE);
+    stock.add(rod([0, 0.06, 0.02], [0, 0.05, 0.27], 0.013, red)); stock.add(rod([0, 0.05, 0.27], [0, -0.07, 0.29], 0.014, red));
+    stock.add(rod([0, -0.07, 0.29], [0, -0.01, 0.04], 0.013, red));
+    for (const [a, c] of [[[0, 0.057, 0.09], [0, 0.055, 0.14]], [[0, 0.03, 0.276], [0, -0.03, 0.283]], [[0, -0.05, 0.22], [0, -0.035, 0.17]]]) stock.add(rod(a, c, 0.016, blue));
+    for (const p of [[0, 0.05, 0.27], [0, -0.07, 0.29]]) stock.add(part(new THREE.SphereGeometry(0.014, 8, 6), red, ...p));
     return { sight: 0.104, auto: true };
   },
+  // Rust semi-automatic rifle: rusty receiver patched with tape, cloth-wrapped handguard, blue tape on the
+  // barrel, and a wire stock instead of the wooden one.
   semi_rifle(g) {
-    const b = rifleBase(g, { receiver: 0.22, barrel: 0.4, stock: 'wood', hgLen: 0.24 });
-    const mag = part(bbox(0.024, 0.075, 0.045, 0.004), mat('gunmetal'), 0, -0.012, -0.09, 0.15); mag.name = 'mag'; g.add(mag);
-    const bolt = part(bbox(0.012, 0.012, 0.03, 0.003), mat('gunmetal'), 0.028, 0.07, -0.1); bolt.name = 'bolt'; g.add(bolt);
+    const rust = mat('rust'), metal = mat('gunmetal'), tape = mat('cloth', TAPE), brown = mat('cloth', 0x6b4a2e);
+    const b = rifleBase(g, { receiver: 0.22, barrel: 0.4, hgLen: 0.24, hgMat: tape, recMat: rust, gripMat: rust, gripWrap: tape });
+    g.add(part(bbox(0.048, 0.042, 0.05, 0.006), tape, 0, 0.043, -0.06, 0, 0, 0.04));      // tape patches
+    g.add(part(bbox(0.048, 0.03, 0.035, 0.006), tape, 0, 0.05, -0.15, 0, 0, -0.06));
+    for (const z of [-0.21, -0.31, -0.41]) g.add(part(bbox(0.056, 0.054, 0.012, 0.012), brown, 0, 0.045, z));
+    bands(g, mat('cloth', BLUE), 0.014, 0, 0.055, [-0.5], 0.03);
+    g.add(part(bbox(0.016, 0.02, 0.02, 0.004), metal, 0, 0.074, -b.L - b.bl + 0.06));    // front sight base
+    const mag = part(bbox(0.024, 0.075, 0.045, 0.004), rust, 0, -0.012, -0.09, 0.15); mag.name = 'mag'; g.add(mag);
+    mag.add(part(bbox(0.027, 0.012, 0.048, 0.003), metal, 0, -0.032, 0));
+    const bolt = part(bbox(0.012, 0.012, 0.03, 0.003), metal, 0.028, 0.07, -0.1); bolt.name = 'bolt'; g.add(bolt);
+    const stock = new THREE.Group(); stock.name = 'stock'; g.add(stock);
+    stock.add(rod([0, 0.07, 0.02], [0, 0.06, 0.25], 0.005, metal)); stock.add(rod([0, 0.0, 0.03], [0, 0.06, 0.25], 0.005, metal));
+    stock.add(part(bbox(0.03, 0.09, 0.014, 0.005), rust, 0, 0.03, 0.26));
     return { sight: 0.104 };
   },
+  // Rust rocket launcher: the same tube and grips in bronze, with dark rings, a flared muzzle and a
+  // cloth-wrapped rear.
   rocket_launcher(g) {
-    const tube = mat('flat', 0x4f5a3c), dark = mat('gunmetal');
+    const tube = mat('metal', 0x8a6640), dark = mat('gunmetal'), tape = mat('cloth', TAPE);
     g.add(part(cyl(0.045, 0.045, 0.9, 16), tube, 0, 0.06, -0.25));
-    g.add(part(cyl(0.055, 0.05, 0.08, 16), dark, 0, 0.06, -0.72));
+    g.add(part(cyl(0.05, 0.06, 0.08, 16), tube, 0, 0.06, -0.72));                        // flared muzzle
+    g.add(part(cyl(0.062, 0.062, 0.016, 16), dark, 0, 0.06, -0.76));
+    for (const z of [-0.6, -0.42, -0.16]) g.add(part(cyl(0.05, 0.05, 0.03, 16), dark, 0, 0.06, z));
+    g.add(part(cyl(0.05, 0.05, 0.16, 14), tape, 0, 0.06, 0.07));                         // wrapped rear
+    for (const z of [0.0, 0.13]) g.add(part(cyl(0.053, 0.053, 0.012, 14), mat('cloth', 0x6b4a2e), 0, 0.06, z));
     g.add(part(cyl(0.06, 0.055, 0.07, 16), dark, 0, 0.06, 0.2));
     g.add(part(bbox(0.02, 0.09, 0.04), dark, 0, -0.03, -0.05));
     g.add(part(bbox(0.02, 0.08, 0.035), dark, 0, -0.02, -0.3));
+    g.add(part(cyl(0.004, 0.003, 0.07, 6), dark, 0, 0.0, -0.5, Math.PI / 2 + 0.3));      // spike
     g.add(part(bbox(0.012, 0.03, 0.05), dark, -0.05, 0.12, -0.15));
+    g.add(part(bbox(0.02, 0.012, 0.06, 0.003), dark, -0.04, 0.1, -0.15));
     const tip = part(new THREE.ConeGeometry(0.03, 0.08, 12).rotateX(-Math.PI / 2), mat('flat', 0xb03a2e), 0, 0.06, -0.74); tip.name = 'mag'; g.add(tip);
     g.add(marker('muzzle', 0, 0.06, -0.72));
     return { sight: 0.12 };
   },
+  // Rust bolt action: steel action, tape wraps on the wooden handguard, a ring front sight, tape on the
+  // scope and a stock bound in cloth.
   bolt_rifle(g) {
-    const b = rifleBase(g, { receiver: 0.24, barrel: 0.5, stock: 'wood', hgLen: 0.36, hgMat: mat('gunwood') });
-    const metal = mat('gunmetal');
-    // scope
+    const metal = mat('gunmetal'), steel = mat('metal'), tape = mat('cloth', TAPE);
+    const b = rifleBase(g, { receiver: 0.24, barrel: 0.5, hgLen: 0.36, hgMat: mat('gunwood'), recMat: steel, gripMat: mat('gunwood'), gripWrap: tape });
+    for (const z of [-0.25, -0.29, -0.33, -0.5, -0.54]) g.add(part(bbox(0.056, 0.054, 0.03, 0.014), tape, 0, 0.045, z, (z * 37 % 1) * 0.25));
+    g.add(part(ring(0.014, 0.003, 12, 5), metal, 0, 0.1, -b.L - b.bl + 0.06, 0, Math.PI / 2, 0)); // ring front sight
     const sc = new THREE.Group(); sc.position.set(0, 0.13, -0.12);
     sc.add(part(cyl(0.018, 0.018, 0.22, 16), metal));
     sc.add(part(cyl(0.022, 0.026, 0.05, 16), metal, 0, 0, -0.13));
     sc.add(part(cyl(0.022, 0.022, 0.04, 16), metal, 0, 0, 0.12));
     sc.add(part(cyl(0.017, 0.017, 0.004, 16), mat('glass'), 0, 0, 0.142));
     for (const z of [-0.06, 0.06]) sc.add(part(bbox(0.012, 0.03, 0.012), metal, 0, -0.025, z));
+    sc.add(part(cyl(0.02, 0.02, 0.03, 14), tape, 0, 0, 0.02));
     g.add(sc);
     const bolt = new THREE.Group(); bolt.name = 'bolt'; bolt.position.set(0.0, 0.07, -0.03);
-    bolt.add(part(cyl(0.008, 0.008, 0.08, 10), metal, 0, 0, 0)); bolt.add(part(cyl(0.004, 0.004, 0.05, 8), metal, 0.03, -0.01, 0.02, 0, Math.PI / 2, 0)); bolt.add(part(new THREE.SphereGeometry(0.009, 10, 8), metal, 0.055, -0.01, 0.02));
+    bolt.add(part(cyl(0.008, 0.008, 0.08, 10), steel, 0, 0, 0)); bolt.add(part(cyl(0.004, 0.004, 0.05, 8), steel, 0.03, -0.01, 0.02, 0, Math.PI / 2, 0)); bolt.add(part(new THREE.SphereGeometry(0.009, 10, 8), steel, 0.055, -0.01, 0.02));
     g.add(bolt);
     const mag = part(bbox(0.02, 0.03, 0.06, 0.004), metal, 0, 0.0, -0.1); mag.name = 'mag'; g.add(mag);
+    const stock = new THREE.Group(); stock.name = 'stock'; g.add(stock);
+    stock.add(part(extrudeProfile([[0, 0.07], [0.24, 0.06], [0.26, -0.035], [0.22, -0.045], [0, 0.02]], 0.04, 0.006), tape, 0, 0.01, 0.06, 0, -Math.PI / 2, 0));
+    wraps(stock, mat('cloth', TAPE_DARK), [[0.1, 0.055, 0.07, 0.35], [0.17, 0.04, 0.1, -0.4], [0.24, 0.025, 0.12, 0.3]]);
     return { sight: 0.13, scope: true };
   },
+  // Rust Thompson look on the drum SMG: steel body with rusty tape patches, a compensator, and blue tape
+  // on the wooden grips and stock. Keeps the drum this game's version is named for.
   drum_smg(g) {
-    const metal = mat('gunmetal'), wood = mat('gunwood');
-    const b = rifleBase(g, { receiver: 0.22, barrel: 0.26, stock: 'wood', handguard: false, gripMat: wood });
+    const metal = mat('gunmetal'), wood = mat('gunwood'), blue = mat('cloth', BLUE);
+    rifleBase(g, { receiver: 0.22, barrel: 0.26, stock: 'wood', handguard: false, gripMat: wood, gripWrap: blue, recMat: mat('metal') });
+    g.add(part(bbox(0.048, 0.034, 0.06, 0.006), mat('cloth', 0x8a4a30), 0, 0.05, -0.04, 0, 0, 0.05));
+    g.add(part(bbox(0.048, 0.024, 0.04, 0.006), mat('cloth', TAPE), 0, 0.04, -0.17));
     for (let i = 0; i < 8; i++) g.add(part(cyl(0.017, 0.017, 0.008, 12), metal, 0, 0.055, -0.25 - i * 0.018)); // cooling fins
+    g.add(part(cyl(0.016, 0.016, 0.05, 10), metal, 0, 0.055, -0.45));                     // compensator
+    for (const z of [-0.44, -0.455]) g.add(part(bbox(0.018, 0.004, 0.006, 0.001), mat('paint', DARK), 0, 0.071, z));
     g.add(part(extrudeProfile([[-0.015, 0.0], [0.015, 0.0], [0.02, -0.08], [-0.01, -0.085]], 0.03), wood, 0, 0.02, -0.26, 0, Math.PI / 2, 0)); // fore grip
+    g.add(part(bbox(0.034, 0.018, 0.038, 0.005), blue, 0, -0.025, -0.262));
     const drum = new THREE.Group(); drum.name = 'mag'; drum.position.set(0, -0.03, -0.12);
-    const d = part(new THREE.CylinderGeometry(0.06, 0.06, 0.04, 22), metal, 0, -0.03, 0, 0, 0, Math.PI / 2); drum.add(d);
-    drum.add(part(new THREE.CylinderGeometry(0.02, 0.02, 0.045, 10), mat('polymer'), 0, -0.03, 0, 0, 0, Math.PI / 2));
+    drum.add(part(new THREE.CylinderGeometry(0.06, 0.06, 0.04, 22), metal, 0, -0.03, 0, 0, 0, Math.PI / 2));
+    drum.add(part(new THREE.CylinderGeometry(0.02, 0.02, 0.045, 10), mat('paint', DARK), 0, -0.03, 0, 0, 0, Math.PI / 2));
+    drum.add(part(bbox(0.024, 0.04, 0.04, 0.004), metal, 0, 0.02, 0));
     g.add(drum);
     const bolt = part(bbox(0.012, 0.012, 0.025, 0.003), metal, 0, 0.09, -0.1); bolt.name = 'bolt'; g.add(bolt);
+    const band = part(bbox(0.044, 0.07, 0.04, 0.012), blue, 0, 0.04, 0.16); band.name = 'stock'; g.add(band);
     g.getObjectByName('lh').position.set(0, -0.04, -0.27);
     return { sight: 0.104, auto: true };
   },
+  // Rust custom SMG: the rusty body gets a round upper tube, a perforated barrel shroud with a tall blade
+  // sight, a camo-wrapped grip and a pad on the wire stock.
   scrap_smg(g) {
-    const rust = mat('rust'), metal = mat('metal');
-    rifleBase(g, { receiver: 0.2, barrel: 0.2, stock: 'wire', handguard: false, gripMat: rust });
-    g.children[0].material = rust; g.children[1].material = rust;
-    for (let i = 0; i < 5; i++) g.add(part(cyl(0.016, 0.016, 0.012, 10), metal, 0, 0.055, -0.22 - i * 0.03)); // pipe shroud rings
-    g.add(part(cyl(0.015, 0.015, 0.16, 10), rust, 0, 0.055, -0.3));
+    const rust = mat('rust'), metal = mat('metal'), rub = mat('paint', DARK), brown = mat('cloth', 0x6b4a2e);
+    rifleBase(g, { receiver: 0.2, barrel: 0.2, stock: 'wire', handguard: false, gripMat: rust, gripWrap: mat('cloth', 0x5f6040), recMat: rust, coverMat: rust });
+    g.add(part(cyl(0.024, 0.024, 0.2, 12), mat('gunmetal'), 0, 0.07, -0.07));           // round upper tube, below the sight line
+    g.add(part(cyl(0.026, 0.026, 0.04, 12), brown, 0, 0.07, -0.15));
+    g.add(part(cyl(0.018, 0.018, 0.17, 10), rust, 0, 0.055, -0.3));                      // perforated shroud
+    for (const z of [-0.22, -0.38]) g.add(part(cyl(0.02, 0.02, 0.012, 10), metal, 0, 0.055, z));
+    for (let i = 0; i < 5; i++) for (const a of [-0.9, 0, 0.9]) g.add(part(bbox(0.006, 0.004, 0.012, 0.001), rub, Math.sin(a) * 0.018, 0.055 + Math.cos(a) * 0.018, -0.24 - i * 0.028, 0, 0, -a));
+    g.add(part(extrudeProfile([[0.0, 0.0], [0.05, 0.0], [0.034, 0.04], [0.012, 0.04]], 0.004, 0.001), metal, 0, 0.072, -0.33, 0, Math.PI / 2, 0)); // blade sight
     const mag = part(bbox(0.022, 0.13, 0.035, 0.003), metal, 0, -0.04, -0.09, 0.05); mag.name = 'mag'; g.add(mag);
+    mag.add(part(bbox(0.025, 0.012, 0.038, 0.003), rust, 0, -0.06, 0));
     const bolt = part(bbox(0.01, 0.014, 0.025, 0.003), metal, 0.03, 0.07, -0.08); bolt.name = 'bolt'; g.add(bolt);
+    const pad = part(bbox(0.035, 0.09, 0.02, 0.008), brown, 0, 0.03, 0.272); pad.name = 'stock'; g.add(pad);
     return { sight: 0.104, auto: true };
   },
+  // Rust semi-automatic pistol: bright steel slide with serrations over a dark frame, grip and long
+  // mag wrapped in cloth.
   semi_pistol(g) {
-    const poly = mat('polymer'), metal = mat('gunmetal');
-    g.add(part(extrudeProfile([[-0.015, 0.03], [0.02, 0.03], [0.03, -0.075], [0.0, -0.08], [-0.02, -0.06]], 0.03), poly, 0, 0, 0.005, 0, Math.PI / 2, 0));
-    g.add(part(bbox(0.03, 0.025, 0.16, 0.004), poly, 0, 0.03, -0.06));
-    const slide = part(bbox(0.032, 0.03, 0.18, 0.004), metal, 0, 0.058, -0.065); slide.name = 'slide'; g.add(slide);
+    const steel = mat('metal'), metal = mat('gunmetal'), tape = mat('cloth', TAPE), rub = mat('paint', DARK);
+    g.add(part(extrudeProfile([[-0.015, 0.03], [0.02, 0.03], [0.03, -0.075], [0.0, -0.08], [-0.02, -0.06]], 0.03), tape, 0, 0, 0.005, 0, Math.PI / 2, 0));
+    for (const y of [-0.015, -0.045]) g.add(part(bbox(0.034, 0.008, 0.042, 0.003), mat('cloth', 0xa8946a), 0, y, 0.0, -0.15));
+    g.add(part(bbox(0.03, 0.025, 0.16, 0.004), metal, 0, 0.03, -0.06));
+    g.add(part(bbox(0.005, 0.016, 0.03, 0.002), metal, 0, 0.008, -0.03));                 // trigger guard
+    g.add(part(bbox(0.012, 0.016, 0.01, 0.002), metal, 0, 0.062, 0.03, -0.4));           // hammer
+    const slide = part(bbox(0.032, 0.03, 0.18, 0.004), steel, 0, 0.058, -0.065); slide.name = 'slide'; g.add(slide);
     slide.add(part(bbox(0.004, 0.008, 0.004), metal, 0, 0.018, -0.08));
     slide.add(part(bbox(0.016, 0.008, 0.006), metal, 0, 0.018, 0.08));
-    const mag = part(bbox(0.02, 0.08, 0.03, 0.003), metal, 0, -0.03, 0.01, 0.2); mag.name = 'mag'; g.add(mag);
+    for (let i = 0; i < 5; i++) slide.add(part(bbox(0.034, 0.02, 0.003, 0.001), rub, 0, -0.001, 0.05 + i * 0.008));
+    slide.add(part(bbox(0.006, 0.012, 0.03, 0.001), rub, 0.014, 0.006, -0.01));          // ejection port
+    slide.add(part(cyl(0.008, 0.008, 0.01, 8), metal, 0, -0.004, -0.088));
+    const mag = new THREE.Group(); mag.name = 'mag'; mag.position.set(0, -0.03, 0.01); mag.rotation.x = 0.2; g.add(mag);
+    mag.add(part(bbox(0.02, 0.11, 0.03, 0.003), metal, 0, -0.015, 0));
+    mag.add(part(bbox(0.026, 0.04, 0.036, 0.006), tape, 0, -0.05, 0));
     g.add(marker('muzzle', 0, 0.058, -0.16)); g.add(marker('lh', -0.012, -0.03, 0.0));
     return { sight: 0.08, pistol: true };
   },
+  // Rust revolver: bright steel frame, fluted cylinder, ejector rod under the barrel, grip bound in cloth.
   revolver(g) {
-    const metal = mat('gunmetal'), wood = mat('gunwood');
-    g.add(part(extrudeProfile([[-0.014, 0.02], [0.018, 0.02], [0.03, -0.07], [0.005, -0.08], [-0.02, -0.05]], 0.03), wood, 0, 0, 0.012, 0, Math.PI / 2, 0));
-    g.add(part(bbox(0.028, 0.045, 0.07, 0.006), metal, 0, 0.04, -0.02));
-    g.add(part(cyl(0.008, 0.008, 0.15, 12), metal, 0, 0.06, -0.12));
-    g.add(part(bbox(0.012, 0.012, 0.14, 0.003), metal, 0, 0.072, -0.12));
+    const steel = mat('metal'), metal = mat('gunmetal'), tape = mat('cloth', TAPE);
+    g.add(part(extrudeProfile([[-0.014, 0.02], [0.018, 0.02], [0.03, -0.07], [0.005, -0.08], [-0.02, -0.05]], 0.03), tape, 0, 0, 0.012, 0, Math.PI / 2, 0));
+    for (const [y, z] of [[-0.012, 0.01], [-0.034, 0.006], [-0.056, 0.0]]) g.add(part(bbox(0.034, 0.01, 0.042, 0.004), mat('cloth', 0xa8946a), 0, y, z, -0.15));
+    g.add(part(bbox(0.028, 0.045, 0.07, 0.006), steel, 0, 0.04, -0.02));
+    g.add(part(cyl(0.009, 0.008, 0.15, 10), steel, 0, 0.06, -0.12));
+    g.add(part(bbox(0.012, 0.012, 0.14, 0.003), steel, 0, 0.072, -0.12));
+    g.add(part(cyl(0.004, 0.004, 0.11, 6), metal, 0, 0.044, -0.11));                     // ejector rod
+    g.add(part(bbox(0.004, 0.012, 0.012, 0.001), metal, 0, 0.081, -0.185));              // front sight
+    g.add(part(cyl(0.011, 0.011, 0.012, 10), metal, 0, 0.06, -0.195));
+    g.add(part(bbox(0.005, 0.018, 0.034, 0.002), steel, 0, 0.008, -0.02));               // trigger guard
     const cy = new THREE.Group(); cy.name = 'cylinder'; cy.position.set(0, 0.045, -0.04);
-    const c = part(new THREE.CylinderGeometry(0.02, 0.02, 0.045, 6), metal); c.rotation.x = Math.PI / 2; cy.add(c);
-    for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2; cy.add(part(cyl(0.005, 0.005, 0.046, 8), mat('polymer'), Math.cos(a) * 0.012, Math.sin(a) * 0.012, 0)); }
+    const c = part(new THREE.CylinderGeometry(0.02, 0.02, 0.045, 12), steel); c.rotation.x = Math.PI / 2; cy.add(c);
+    for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2; cy.add(part(cyl(0.005, 0.005, 0.046, 8), mat('paint', DARK), Math.cos(a) * 0.012, Math.sin(a) * 0.012, 0)); cy.add(part(bbox(0.005, 0.005, 0.03, 0.001), metal, Math.cos(a + 0.52) * 0.019, Math.sin(a + 0.52) * 0.019, 0, 0, 0, a + 0.52)); }
     g.add(cy);
     const hm = part(bbox(0.008, 0.02, 0.012, 0.002), metal, 0, 0.065, 0.02); hm.name = 'hammer'; g.add(hm);
     g.add(marker('muzzle', 0, 0.06, -0.2)); g.add(marker('lh', -0.012, -0.03, 0.0));
     return { sight: 0.082, pistol: true };
   },
+  // Rust eoka: one curved piece of wood that is both body and grip, a pipe barrel bound on top with cloth,
+  // a flint at the back and a stone trigger.
   pipe_pistol(g) {
-    const wood = mat('wood'), rust = mat('rust'), cloth = mat('cloth', 0x6b6050);
-    g.add(part(bbox(0.035, 0.1, 0.05, 0.008), wood, 0, -0.03, 0.0, 0.25));
-    g.add(part(cyl(0.017, 0.017, 0.22, 12), rust, 0, 0.04, -0.09));
-    for (const z of [-0.04, -0.12]) g.add(part(cyl(0.02, 0.02, 0.025, 12), cloth, 0, 0.04, z));
-    const fl = part(bbox(0.02, 0.012, 0.04, 0.003), mat('metal'), 0.02, 0.06, 0.0); fl.name = 'hammer'; g.add(fl);
-    g.add(marker('muzzle', 0, 0.04, -0.21)); g.add(marker('lh', -0.01, 0.0, -0.08));
+    const wood = mat('gunwood'), metal = mat('rust'), cloth = mat('cloth', 0x8a7a5a), tape = mat('cloth', TAPE);
+    // the grip part follows the line of the old grip block, so it sits inside the right hand
+    g.add(part(tubeAlong([[0, 0.04, -0.18], [0, 0.042, -0.07], [0, 0.037, -0.012], [0, 0.012, 0.014], [0, -0.03, 0.01], [0, -0.074, -0.002]], 0.021, 18, 9), wood));
+    g.add(part(new THREE.SphereGeometry(0.023, 10, 8), wood, 0, -0.076, -0.003));
+    g.add(part(cyl(0.012, 0.012, 0.2, 10), metal, 0, 0.056, -0.11));                       // pipe
+    bands(g, cloth, 0.024, 0, 0.048, [-0.17, -0.12], 0.026, 10);
+    bands(g, tape, 0.024, 0, 0.048, [-0.06], 0.018, 10);
+    const fl = part(new THREE.IcosahedronGeometry(0.011, 0), mat('flat', 0xdcdcd0), 0.0, 0.057, 0.006); fl.name = 'hammer'; g.add(fl);
+    const tr = new THREE.Mesh(rockGeo(), mat('rock')); tr.scale.set(0.2, 0.17, 0.22); tr.position.set(0, 0.006, -0.03); g.add(tr);
+    g.add(marker('muzzle', 0, 0.056, -0.21)); g.add(marker('lh', -0.01, 0.0, -0.08));
     return { sight: 0.07, pistol: true };
   },
+  // Rust double barrel: two copper pipes with green paint, a spring at the hinge, red frame with a yellow
+  // lever, and a stock bound in cloth and red tape.
   double_barrel(g) {
-    const metal = mat('gunmetal'), wood = mat('gunwood');
-    const stk = part(extrudeProfile([[0, 0.05], [0.28, 0.05], [0.3, -0.05], [0.25, -0.06], [0.02, -0.01]], 0.04, 0.004), wood, 0, 0.01, 0.05, 0, -Math.PI / 2, 0); stk.name = 'stock'; g.add(stk);
-    g.add(part(bbox(0.05, 0.05, 0.08, 0.006), metal, 0, 0.04, -0.02));
+    const copper = mat('paint', 0xa0623a), green = mat('paint', 0x4f8f78), wood = mat('gunwood'), steel = mat('metal'), tape = mat('cloth', TAPE);
+    const stock = new THREE.Group(); stock.name = 'stock'; g.add(stock);
+    stock.add(part(extrudeProfile([[0, 0.05], [0.28, 0.05], [0.3, -0.05], [0.25, -0.06], [0.02, -0.01]], 0.04, 0.004), wood, 0, 0.01, 0.05, 0, -Math.PI / 2, 0));
+    stock.add(part(extrudeProfile([[0.04, 0.052], [0.22, 0.052], [0.23, -0.04], [0.04, -0.02]], 0.044, 0.006), tape, 0, 0.01, 0.05, 0, -Math.PI / 2, 0));
+    wraps(stock, mat('cloth', 0x6f8a5a), [[0.12, 0.04, 0.08, 0.35], [0.2, 0.03, 0.1, -0.35]]);
+    stock.add(part(bbox(0.046, 0.05, 0.02, 0.01), mat('cloth', RED), 0, 0.035, 0.29));
+    g.add(part(bbox(0.05, 0.05, 0.08, 0.006), mat('paint', RED), 0, 0.04, -0.02));
+    g.add(part(bbox(0.012, 0.01, 0.03, 0.002), mat('paint', 0xe0c020), 0, 0.068, 0.0, -0.3));   // top lever
+    g.add(part(bbox(0.005, 0.016, 0.034, 0.002), steel, 0, 0.008, -0.03));
     const br = new THREE.Group(); br.name = 'barrels'; br.position.set(0, 0.05, -0.06);
-    for (const x of [-0.013, 0.013]) br.add(part(cyl(0.013, 0.013, 0.48, 14), metal, x, 0.01, -0.24));
+    for (const x of [-0.017, 0.017]) {
+      br.add(part(cyl(0.017, 0.017, 0.48, 12), copper, x, 0.012, -0.24));
+      for (const [z, w] of [[-0.15, 0.07], [-0.29, 0.05], [-0.41, 0.08]]) br.add(part(cyl(0.0185, 0.0185, w, 12), green, x, 0.012, z));
+      br.add(part(cyl(0.019, 0.019, 0.012, 12), steel, x, 0.012, -0.475));
+    }
+    // coil springs down the sides of the breech, kept below the barrels so they stay out of the sight line
+    for (const x of [-0.036, 0.036]) { br.add(part(cyl(0.004, 0.004, 0.07, 6), steel, x, -0.004, -0.04)); for (let i = 0; i < 5; i++) br.add(part(ring(0.009, 0.0025, 10, 4), steel, x, -0.004, -0.012 - i * 0.013, 0.2)); }
     br.add(part(bbox(0.05, 0.03, 0.22, 0.008), wood, 0, -0.018, -0.12));
+    for (const z of [-0.06, -0.18]) br.add(part(bbox(0.054, 0.034, 0.02, 0.008), tape, 0, -0.018, z));
+    br.add(part(new THREE.SphereGeometry(0.004, 6, 4), steel, 0, 0.028, -0.47));
     br.add(marker('muzzle', 0, 0.01, -0.48));
     g.add(br);
     g.add(marker('lh', 0, 0.0, -0.18));
     return { sight: 0.08 };
   },
+  // Rust pump shotgun: grey steel body with a big loop guard, vented heat shield over the barrel, a dark
+  // ribbed pump and a cloth-wrapped wooden stock.
   pump_shotgun(g) {
-    const metal = mat('gunmetal'), poly = mat('polymer');
-    rifleBase(g, { receiver: 0.2, barrel: 0.44, stock: 'poly', handguard: false });
-    g.add(part(cyl(0.012, 0.012, 0.36, 12), metal, 0, 0.028, -0.37)); // tube mag
-    const pump = part(bbox(0.05, 0.045, 0.13, 0.012), poly, 0, 0.035, -0.32); pump.name = 'pump'; g.add(pump);
-    for (let i = 0; i < 5; i++) pump.add(part(bbox(0.052, 0.004, 0.006), poly, 0, -0.015 + i * 0.008, 0));
+    const metal = mat('gunmetal'), steel = mat('metal'), dark = mat('paint', 0x2e3236), tape = mat('cloth', TAPE), rub = mat('paint', DARK);
+    rifleBase(g, { receiver: 0.2, barrel: 0.44, handguard: false, recMat: steel, gripMat: mat('gunwood'), gripWrap: tape });
+    g.add(part(bbox(0.047, 0.026, 0.12, 0.004), metal, 0, 0.042, -0.08));                 // side plate
+    g.add(part(ring(0.026, 0.005, 14, 5), metal, 0, -0.004, -0.04, 0, Math.PI / 2, 0));  // loop guard
+    g.add(part(bbox(0.03, 0.012, 0.34, 0.004), metal, 0, 0.072, -0.38));                  // heat shield
+    for (let i = 0; i < 8; i++) g.add(part(bbox(0.02, 0.004, 0.016, 0.001), rub, 0, 0.078, -0.25 - i * 0.036));
+    g.add(part(cyl(0.012, 0.012, 0.36, 12), metal, 0, 0.028, -0.37));                    // tube mag
+    g.add(part(new THREE.SphereGeometry(0.005, 6, 4), steel, 0, 0.082, -0.6));           // bead
+    const pump = part(bbox(0.05, 0.045, 0.13, 0.012), dark, 0, 0.035, -0.32); pump.name = 'pump'; g.add(pump);
+    for (let i = 0; i < 5; i++) pump.add(part(bbox(0.052, 0.004, 0.006), dark, 0, -0.015 + i * 0.008, 0));
+    const stock = new THREE.Group(); stock.name = 'stock'; g.add(stock);
+    stock.add(part(extrudeProfile([[0, 0.07], [0.22, 0.065], [0.23, -0.03], [0.2, -0.04], [0.05, 0.03], [0, 0.03]], 0.038, 0.006), tape, 0, 0.01, 0.06, 0, -Math.PI / 2, 0));
+    wraps(stock, mat('cloth', TAPE_DARK), [[0.09, 0.05, 0.06, 0.35], [0.15, 0.04, 0.09, -0.4], [0.21, 0.03, 0.11, 0.3]]);
+    stock.add(part(bbox(0.042, 0.11, 0.02, 0.006), mat('gunwood'), 0, 0.025, 0.285));
     g.getObjectByName('lh').position.set(0, 0.01, -0.32);
     return { sight: 0.104 };
   },
+  // Rust crossbow: wooden stock with a steel rail, leaf-spring limbs bound at the centre, a stirrup at the
+  // front and a cloth-wrapped grip.
   crossbow(g) {
-    const wood = mat('wood'), metal = mat('metal');
-    g.add(part(bbox(0.04, 0.05, 0.5, 0.008), wood, 0, 0.02, -0.18));
-    g.add(part(extrudeProfile([[-0.015, 0.02], [0.018, 0.02], [0.03, -0.075], [0.0, -0.08], [-0.02, -0.06]], 0.032), wood, 0, 0, 0.01, 0, Math.PI / 2, 0));
+    const wood = mat('gunwood'), metal = mat('gunmetal'), tape = mat('cloth', 0x5a5248);
+    g.add(part(bbox(0.04, 0.05, 0.24, 0.008), wood, 0, 0.02, -0.05));                     // wooden stock
+    g.add(part(bbox(0.04, 0.05, 0.27, 0.006), metal, 0, 0.02, -0.295));                   // steel front frame
+    for (const z of [-0.2, -0.36]) g.add(part(bbox(0.044, 0.054, 0.02, 0.008), tape, 0, 0.02, z));
+    g.add(part(bbox(0.018, 0.01, 0.42, 0.003), mat('metal'), 0, 0.049, -0.2));            // rail
+    pistolGrip(g, wood, mat('cloth', TAPE));
+    g.add(part(bbox(0.005, 0.016, 0.03, 0.002), metal, 0, 0.0, -0.03));
     const prod = new THREE.Group(); prod.position.set(0, 0.04, -0.4);
-    for (const s of [-1, 1]) prod.add(part(cyl(0.008, 0.006, 0.24, 8), metal, s * 0.11, 0, 0.02 * s * s, 0, s * 1.3, 0));
+    for (const s of [-1, 1]) for (const lay of [0, 1]) {
+      const y = lay * 0.012 - 0.006, k = 1 - lay * 0.2;
+      prod.add(rod([s * 0.015, y, 0], [s * 0.12 * k, y, 0.02], 0.007, metal, 6));
+      prod.add(rod([s * 0.12 * k, y, 0.02], [s * 0.21 * k, y, 0.1 * k], 0.006, metal, 6));
+    }
+    prod.add(part(bbox(0.07, 0.04, 0.05, 0.01), tape, 0, 0, 0.0));
     g.add(prod);
-    const str = part(cyl(0.002, 0.002, 0.42, 4), mat('flat', 0xdddddd), 0, 0.045, -0.3, 0, Math.PI / 2, 0); str.name = 'string'; g.add(str);
-    const arrow = part(cyl(0.004, 0.004, 0.34, 6), wood, 0, 0.055, -0.22); arrow.name = 'arrow'; g.add(arrow);
+    g.add(part(ring(0.028, 0.004, 12, 5), metal, 0, 0.0, -0.47));                         // stirrup
+    const str = part(cyl(0.002, 0.002, 0.42, 4), mat('flat', 0x4a5a3a), 0, 0.045, -0.3, 0, Math.PI / 2, 0); str.name = 'string'; g.add(str);
+    const arrow = part(cyl(0.004, 0.004, 0.34, 6), mat('wood'), 0, 0.055, -0.22); arrow.name = 'arrow'; g.add(arrow);
     g.add(marker('muzzle', 0, 0.055, -0.42)); g.add(marker('lh', 0, 0.0, -0.3));
     return { sight: 0.09 };
   },
+  // Rust hunting bow: dark wooden limbs with recurved tips, a leather-wrapped grip and a dark string.
   hunting_bow(g) {
-    const wood = mat('wood');
+    const wood = mat('gunwood'), leather = mat('cloth', 0x5a3a22);
     const curve = new THREE.QuadraticBezierCurve3(new THREE.Vector3(0, 0.48, 0.06), new THREE.Vector3(0, 0, -0.12), new THREE.Vector3(0, -0.48, 0.06));
-    g.add(part(new THREE.TubeGeometry(curve, 24, 0.011, 8), wood, 0, 0, -0.2));
-    g.add(part(bbox(0.03, 0.09, 0.035, 0.008), mat('leather', 0x7a5130), 0, 0, -0.29));
+    g.add(part(new THREE.TubeGeometry(curve, 20, 0.011, 7), wood, 0, 0, -0.2));
+    for (const s of [1, -1]) g.add(part(tubeAlong([[0, s * 0.47, 0.055], [0, s * 0.5, 0.06], [0, s * 0.53, 0.04]], 0.008, 4, 6), wood, 0, 0, -0.2));
+    g.add(part(bbox(0.03, 0.09, 0.035, 0.008), leather, 0, 0, -0.29));
+    for (const y of [-0.05, 0.05]) g.add(part(bbox(0.024, 0.012, 0.03, 0.005), mat('cloth', 0x7a5130), 0, y, -0.288));
     const str = new THREE.Group(); str.name = 'string'; str.position.set(0, 0, -0.14);
     const sgeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0.48, 0), new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, -0.48, 0)]);
-    const line = new THREE.Line(sgeo, new THREE.LineBasicMaterial({ color: 0xdddddd })); line.name = 'stringLine'; str.add(line);
+    const line = new THREE.Line(sgeo, new THREE.LineBasicMaterial({ color: 0x4a5a3a })); line.name = 'stringLine'; str.add(line);
     g.add(str);
     const arrow = new THREE.Group(); arrow.name = 'arrow'; arrow.position.set(0, 0, -0.14);
-    arrow.add(part(cyl(0.004, 0.004, 0.62, 6), wood, 0, 0, -0.31));
+    arrow.add(part(cyl(0.004, 0.004, 0.62, 6), mat('wood'), 0, 0, -0.31));
     arrow.add(part(new THREE.ConeGeometry(0.01, 0.04, 6).rotateX(-Math.PI / 2), mat('metal'), 0, 0, -0.64));
     for (let i = 0; i < 3; i++) arrow.add(part(bbox(0.002, 0.018, 0.06, 0.001), mat('flat', 0xc04040), 0, 0, 0.0, 0, 0, i * 2.1));
     g.add(arrow);
@@ -247,6 +401,89 @@ const GUNS = {
     return { sight: 0.04, bow: true };
   },
 };
+// A curved (banana) magazine as one extruded piece: len tall, bending fwd forward at the bottom.
+function bananaMag(len, fwd, depth, width, material) {
+  const g = new THREE.Group(); g.name = 'mag';
+  const front = [], back = [];
+  for (let i = 0; i <= 6; i++) {
+    const t = i / 6, x = t * t * fwd, y = -t * len + 0.012, tx = 2 * t * fwd, ty = -len, n = Math.hypot(tx, ty);
+    const nx = -ty / n * depth / 2, ny = tx / n * depth / 2;   // normal pointing forward
+    front.push([x + nx, y + ny]); back.unshift([x - nx, y - ny]);
+  }
+  g.add(part(extrudeProfile([...front, ...back], width, 0.002), material, 0, 0, 0, 0, Math.PI / 2, 0));
+  return g;
+}
+
+// A gun's static parts are merged into one model per material, and so are the parts of each moving piece
+// (mag, slide, barrels...) inside that piece. Built once per gun and shared by every copy (first person,
+// dropped loot), so the extra detail costs no extra draw calls.
+const MERGED = new Map();
+// Tape, paint and cloth in different colours become one material with the colours in the vertices.
+const TINTED = new Set(['cloth', 'leather', 'paint', 'flat']);
+function normGeo(g, color) {
+  const n = g.index ? g.toNonIndexed() : g.clone();
+  for (const k of Object.keys(n.attributes)) if (!['position', 'normal', 'uv'].includes(k)) n.deleteAttribute(k);
+  if (!n.attributes.uv) n.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(n.attributes.position.count * 2), 2));
+  if (color) { const c = new Float32Array(n.attributes.position.count * 3); for (let i = 0; i < c.length; i += 3) { c[i] = color.r; c[i + 1] = color.g; c[i + 2] = color.b; } n.setAttribute('color', new THREE.BufferAttribute(c, 3)); }
+  n.clearGroups();
+  return n;
+}
+// How meshes are grouped for merging: [group key, vertex colour]. A tinted material type (tape, paint,
+// cloth in any colour) is one group with the colours in the vertices; other materials keep their own.
+const OWN = m => TINTED.has(m.material.userData.key) ? [m.material.userData.key, m.material.color] : [m.material, null];
+// Held by a character the gun is small on screen, so whole families share a material: dark and rusty
+// steel become tinted steel, gun wood tinted wood, leather cloth, plain colours paint.
+const HELD_FAMILY = { gunmetal: ['metal', 0x5a5f66], rust: ['metal', 0x9a6040], metal: ['metal', 0xffffff], polymer: ['paint', 0x2e3236], gunwood: ['wood', 0xb07a5a], wood: ['wood', 0xffffff], leather: ['cloth'], flat: ['paint'] };
+const _c = new THREE.Color();
+const FAMILY = m => { const f = HELD_FAMILY[m.material.userData.key]; return f && !m.material.transparent ? [f[0], f[1] === undefined ? m.material.color : _c.setHex(f[1]).clone().multiply(m.material.color)] : OWN(m); };
+// One geometry per group, in the space given by matrixOf(mesh); returns [[geometry, material]].
+function foldMerge(list, keyOf, matrixOf) {
+  const by = new Map();
+  for (const m of list) { const [k, c] = keyOf(m); if (!by.has(k)) by.set(k, []); by.get(k).push([m, c]); }
+  const out = [];
+  for (const [k, ms] of by) {
+    const vc = typeof k === 'string' && new Set(ms.map(([m]) => m.material)).size > 1;
+    const gs = ms.map(([m, c]) => normGeo(m.geometry, vc && c).applyMatrix4(matrixOf(m)));
+    out.push([gs.length === 1 ? gs[0] : mergeGeometries(gs), vc ? M.get(k, { vc: true }) : ms[0][0].material]);
+  }
+  return out;
+}
+// What a character holds: the whole item as one model per material family, built once per item and
+// shared by every character holding it, so it costs a handful of batches.
+const HELD = new Map();
+export function heldItemParts(id) {
+  if (HELD.has(id)) return HELD.get(id);
+  const src = buildItemModel(id), list = [];
+  src.updateMatrixWorld(true);
+  src.traverse(o => { if (o.isMesh && o.visible && !Array.isArray(o.material)) list.push(o); });
+  const t = { parts: foldMerge(list, ITEMS[id] && GUNS[id] ? FAMILY : OWN, m => m.matrixWorld), weapon: src.userData.weapon };
+  HELD.set(id, t);
+  return t;
+}
+function mergeStatic(g, id) {
+  g.updateMatrixWorld(true);
+  const owners = new Map();   // the gun or a named moving part -> the unnamed meshes that move with it
+  const walk = (o, owner) => {
+    for (const c of o.children) {
+      if (c.isMesh && !c.name && !Array.isArray(c.material) && !c.material.transparent) { if (!owners.has(owner)) owners.set(owner, []); owners.get(owner).push(c); }
+      walk(c, c.name ? c : owner);
+    }
+  };
+  walk(g, g);
+  const inv = new THREE.Matrix4(), mx = new THREE.Matrix4();
+  for (const [owner, list] of owners) {
+    if (list.length < 2) continue;
+    const key = id + ':' + (owner === g ? '' : owner.name);
+    let merged = MERGED.get(key);
+    if (!merged) {
+      inv.copy(owner.matrixWorld).invert();
+      merged = foldMerge(list, OWN, m => mx.multiplyMatrices(inv, m.matrixWorld));
+      MERGED.set(key, merged);
+    }
+    for (const m of list) m.parent.remove(m);
+    for (const [geo, material] of merged) owner.add(part(geo, material));
+  }
+}
 
 // ---------- tools and melee ----------
 function handle(g, len, material) { g.add(part(cyl(0.016, 0.013, len, 10), material || mat('wood'), 0, 0, -len / 2 + 0.06)); }
@@ -376,7 +613,7 @@ export function buildItemModel(id) {
   const g = new THREE.Group();
   const info = { id, parts: {}, sight: 0.08 };
   if (!d) return finish(g, info);
-  if (GUNS[id]) Object.assign(info, GUNS[id](g) || {});
+  if (GUNS[id]) { Object.assign(info, GUNS[id](g) || {}); mergeStatic(g, id); }
   else if (TOOLS[id]) TOOLS[id](g);
   else if (ITEM_MODELS[d.icon]) ITEM_MODELS[d.icon](g, d, id);
   else {
